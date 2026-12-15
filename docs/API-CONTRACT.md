@@ -1,0 +1,33 @@
+# JM SMS Gateway HTTPS API v1
+
+Base URL: https://160.236.59.73/api/sms-gateway/v1/
+
+All requests require a unique per-device Bearer token and HTTPS. The Android client pins the VPS certificate fingerprint.
+
+## GET handshake
+Path: /handshake?device_id=01
+
+Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count and incoming message count.
+
+## POST incoming
+Path: /incoming
+
+Request JSON contains device_id and messages array with local_id, from, message, received_at.
+Response: {"success":true,"accepted_local_ids":[123]}.
+The server deduplicates by device/local ID/received timestamp and stores each message directly in tbl_sms_gateway_inbox. It invokes the PHPNuxBill Auto-Recharge processing functions internally for recognized bKash Personal, bKash Merchant and Nagad payment SMS; no HTTP webhook is called. Unknown and unsupported messages are kept in SMS history. Rocket remains history-only pending format verification.
+
+## GET outbox
+Path: /outbox?device_id=01&limit=20
+
+Response messages contain id, to and message. The server leases each item to one device for three minutes. Queued messages and expired leases are returned. Confirmed failed messages are eligible after a ten-minute cooldown while attempts are below five.
+
+## POST status
+Path: /outbox/{id}/status
+
+Request JSON: {"device_id":"01","status":"submitted_to_sim"}.
+Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android accepted the send request; it is not a delivery receipt. Confirmed failed items can be retried by the server on a later heartbeat.
+
+## Security
+- Device tokens are hashed at rest.
+- No PHPNuxBill admin credentials are embedded in the APK.
+- API requires HTTPS; app pins the certificate SHA-256 fingerprint.
