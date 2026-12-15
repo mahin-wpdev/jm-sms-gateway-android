@@ -47,6 +47,7 @@ class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
             showReadyNotification(tag)
             Result.success()
         } catch (e: Exception) {
+            android.util.Log.e("JMUpdate", "GitHub update check failed", e)
             Result.retry()
         }
     }
