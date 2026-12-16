@@ -10,7 +10,7 @@ android {
         minSdk = 26
         targetSdk = 35
         val releaseTag = System.getenv("GITHUB_REF_NAME") ?: System.getenv("APP_VERSION_TAG") ?: "v0.1.6+7"
-        val releaseParts = Regex("^v?([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$").matchEntire(releaseTag)
+        val releaseParts = Regex("^v?([0-9]+[.][0-9]+[.][0-9]+)[+]([0-9]+)$").matchEntire(releaseTag)
         versionCode = releaseParts?.groupValues?.get(2)?.toInt() ?: 7
         versionName = releaseParts?.groupValues?.get(1) ?: "0.1.6"
     }
