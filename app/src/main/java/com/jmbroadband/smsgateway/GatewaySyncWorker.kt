@@ -19,8 +19,8 @@ import java.security.cert.CertificateException
 class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  private val cfg=GatewayConfig(c);private val db=GatewayStore(c)
  override fun doWork():Result{
-  if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank())return Result.success()
   return try{
+   if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank())return Result.success()
    Log.i("JMGateway","10-minute handshake starting")
    val hs=JSONObject(call("/handshake?device_id="+cfg.deviceId))
    if(!hs.optBoolean("success"))error("Handshake rejected")
@@ -31,10 +31,13 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    uploadIncoming();fetchAndSend();uploadFinalStatuses()
    Result.success()
   }catch(e:Exception){Log.e("JMGateway","sync failed: "+e.javaClass.simpleName+": "+e.message,e);Result.retry()}
-  finally{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueue(applicationContext,cfg.heartbeatMinutes)}
+  finally{
+   try{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)}
+   finally{db.close()}
+  }
  }
  private fun pinnedFactory():SSLSocketFactory{
-  val expected="12ADF3FAA5E6D51A15436D5991676B10E0381FFB5506C23E15B27F888CA9EAE6"
+  val expected="56118D6E76DB26C0CE4BEAFC8B946368169C950FD5686A9319432AE249215638"
   val trust=object:X509TrustManager{
    override fun getAcceptedIssuers():Array<X509Certificate> = emptyArray()
    override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String){throw CertificateException("Client certificate not expected")}
