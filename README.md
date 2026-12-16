@@ -25,12 +25,12 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - PHPNuxBill Admin → Settings → SMS displays the API URL.
 
 ## Heartbeat and retry
-- The app performs an initial handshake and schedules the next heartbeat using the interval selected in PHPNuxBill Admin → Settings → App (1 minute to 24 hours). The server returns the interval at every handshake, and the app reschedules accordingly. The dashboard shows the last successful handshake time.
-- Heartbeat requires a network connection; WorkManager and Android/MIUI battery policies may defer execution beyond exactly 10 minutes.
-- Pending outbox items are leased and delivered on the next sync.
-- Confirmed failed SMS are eligible for retry after a 10-minute cooldown, up to five total server attempts.
-- A message already submitted to the SIM is not automatically resent merely because the app syncs again; this reduces duplicate SMS risk.
-- Android SMS send callback is not a handset delivery receipt.
+- The app performs an initial handshake and schedules the next heartbeat using the interval selected in PHPNuxBill Admin → Settings → App. The server returns the interval at every handshake and the app reschedules accordingly.
+- Every heartbeat, manual sync and SMS-received trigger is appended to one unique WorkManager chain. A process-wide lock also serialises worker execution.
+- Only queued messages that have never been handed to SmsManager may be retried. A stale sending row is reset to queued only when no callback PendingIntent was registered for it.
+- submitted_to_sim and sent messages are never automatically expired or resent. submitted_to_sim means Android accepted the send request; it is not a delivery receipt.
+- Multipart callbacks are recorded per part. The message is reported as sent or failed only after every part callback arrives. A partially submitted multipart message is never automatically resent, even if one part reports failure.
+- Android SMS send callbacks are not handset delivery receipts. A missing callback is treated conservatively to avoid duplicate messages.
 
 ## Security
 - HTTPS with pinned VPS certificate fingerprint in GatewaySyncWorker.kt.

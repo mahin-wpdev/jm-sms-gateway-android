@@ -21,10 +21,11 @@ import java.security.cert.X509Certificate
 import java.security.cert.CertificateException
 class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  private val cfg=GatewayConfig(c);private val db=GatewayStore(c)
- override fun doWork():Result{
+ override fun doWork():Result = synchronized(SYNC_LOCK) { runSync() }
+ private fun runSync():Result {
   return try{
    if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank())return Result.success()
-   Log.i("JMGateway","10-minute handshake starting")
+   Log.i("JMGateway","handshake starting")
    val hs=JSONObject(call("/handshake?device_id="+cfg.deviceId))
    if(!hs.optBoolean("success"))error("Handshake rejected")
    val interval=(hs.optInt("heartbeat_interval_seconds",600)/60).coerceIn(1,1440)
@@ -79,16 +80,16 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    val phone=try{m.getString("to")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without recipient id=$id");continue}
    val body=try{m.getString("message")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without body id=$id");continue}
    val insertedNew=db.saveOutgoingIfNew(id,phone,body);val current=db.getOutgoingStatus(id)
-   if(insertedNew||((current=="queued"||current=="sending"||current=="failed")&&db.canRetry(id))){
+   if(insertedNew || (current=="queued" && db.canRetry(id))){
     try {
-     Log.i("JMGateway","sending outbox id=$id subscription="+cfg.subscriptionId)
-     db.beginSending(id)
-     val mgr=if(android.os.Build.VERSION.SDK_INT>=22&&cfg.subscriptionId>=0)SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId) else @Suppress("DEPRECATION") SmsManager.getDefault()
+     if(!db.beginSending(id)) continue
+     Log.i("JMGateway","sending outbox id=$id")
+     val mgr=if(cfg.subscriptionId>=0)SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId) else applicationContext.getSystemService(SmsManager::class.java)
      val parts=mgr.divideMessage(body)
      if(parts.isEmpty()) throw IllegalArgumentException("Empty SMS body")
      db.prepareParts(id,parts.size)
      val sent=ArrayList<android.app.PendingIntent>()
-     parts.forEachIndexed{part,_->val pi=android.content.Intent(applicationContext,SmsStatusReceiver::class.java).putExtra("message_id",id).putExtra("part_index",part);sent.add(android.app.PendingIntent.getBroadcast(applicationContext,id.hashCode()*31+part,pi,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))}
+     parts.forEachIndexed{part,_->val pi=android.content.Intent(applicationContext,SmsStatusReceiver::class.java).putExtra("message_id",id).putExtra("part_index",part);val pending=android.app.PendingIntent.getBroadcast(applicationContext,id.hashCode()*31+part,pi,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE);db.markPendingIntentRegistered(id);sent.add(pending)}
      mgr.sendMultipartTextMessage(phone,null,parts,sent,null)
     } catch(e:Exception) {
      val failedStatus=db.recordSendFailure(id)
@@ -97,7 +98,8 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
      continue
     }
     db.markSubmitted(id)
-    try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status","submitted_to_sim")) }
+    val reportedStatus=db.getOutgoingStatus(id) ?: "submitted_to_sim"
+    try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",reportedStatus)) }
     catch(reportError:Exception) { Log.w("JMGateway","submitted status will be retried id=$id") }
    }else if(current=="submitted_to_sim"||current=="sent"||current=="failed"){
     try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",current)) }
@@ -105,4 +107,5 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    }
   }
  }
+ companion object { private val SYNC_LOCK = Any() }
 }
