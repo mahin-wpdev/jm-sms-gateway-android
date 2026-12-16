@@ -1,7 +1,19 @@
 package com.jmbroadband.smsgateway
 import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 class GatewayConfig(context: Context) {
- private val p=context.getSharedPreferences("gateway_config",Context.MODE_PRIVATE)
+ private val p = run {
+  val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+  val encrypted = EncryptedSharedPreferences.create(context,"gateway_config_secure",masterKey,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+  val legacy = context.getSharedPreferences("gateway_config",Context.MODE_PRIVATE)
+  if (legacy.all.isNotEmpty()) {
+   val edit=encrypted.edit()
+   legacy.all.forEach { (key,value) -> when(value){ is String->edit.putString(key,value); is Int->edit.putInt(key,value); is Boolean->edit.putBoolean(key,value); is Long->edit.putLong(key,value); is Float->edit.putFloat(key,value) } }
+   if (edit.commit()) legacy.edit().clear().commit()
+  }
+  encrypted
+ }
  var baseUrl:String
   get(){ val s=(p.getString("base_url","")?: "").trim().trimEnd('/');if(s.isBlank())return "";return if(s.endsWith("/api/sms-gateway/v1"))s else "$s/api/sms-gateway/v1" }
   set(v){val r=v.trim().trimEnd('/');val h=when{r.isBlank()->"";r.startsWith("https://",true)->r;r.startsWith("http://",true)->"https://"+r.removePrefix("http://");else->"https://"+r};val e=if(h.isBlank()||h.endsWith("/api/sms-gateway/v1"))h else "$h/api/sms-gateway/v1";p.edit().putString("base_url",e).apply()}

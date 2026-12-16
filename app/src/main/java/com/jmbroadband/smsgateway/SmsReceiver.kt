@@ -11,7 +11,7 @@ class SmsReceiver: BroadcastReceiver() {
             val sender=parts.first().originatingAddress ?: "unknown"
             val body=parts.joinToString("") { it.messageBody ?: "" }
             val received=parts.minOf { it.timestampMillis }
-            GatewayStore(context).saveIncoming(sender,body,received)
+            GatewayStore(context).use { it.saveIncoming(sender,body,received) }
         }
         GatewaySyncScheduler.enqueueNow(context)
     }

@@ -2,7 +2,6 @@ name: Build and publish Android release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -35,7 +34,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease
+          APP_VERSION_TAG="$GITHUB_REF_NAME" ./gradlew assembleRelease
           cp app/build/outputs/apk/release/app-release.apk jm-sms-gateway.apk
           sha256sum jm-sms-gateway.apk > jm-sms-gateway.apk.sha256
       - name: Publish GitHub Release

@@ -12,6 +12,9 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.HostnameVerifier
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -38,16 +41,23 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  }
  private fun pinnedFactory():SSLSocketFactory{
   val expected="56118D6E76DB26C0CE4BEAFC8B946368169C950FD5686A9319432AE249215638"
+  val factory=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply{init(null as KeyStore?)}
+  val systemTrust=factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull() ?: error("System trust manager unavailable")
   val trust=object:X509TrustManager{
-   override fun getAcceptedIssuers():Array<X509Certificate> = emptyArray()
+   override fun getAcceptedIssuers():Array<X509Certificate> = systemTrust.acceptedIssuers
    override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String){throw CertificateException("Client certificate not expected")}
-   override fun checkServerTrusted(chain:Array<X509Certificate>,authType:String){val cert=chain.firstOrNull()?:throw CertificateException("Missing server certificate");cert.checkValidity();val actual=MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(""){"%02X".format(it)};if(actual!=expected)throw CertificateException("VPS certificate pin mismatch")}
+   override fun checkServerTrusted(chain:Array<X509Certificate>,authType:String){
+    systemTrust.checkServerTrusted(chain,authType)
+    val cert=chain.firstOrNull()?:throw CertificateException("Missing server certificate")
+    val actual=MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(""){"%02X".format(it)}
+    if(actual!=expected)throw CertificateException("VPS certificate pin mismatch")
+   }
   }
   return SSLContext.getInstance("TLS").apply{init(null,arrayOf(trust),SecureRandom())}.socketFactory
  }
  private fun call(path:String,method:String="GET",body:JSONObject?=null):String{
   val c=URL(cfg.baseUrl.trimEnd('/')+path.let{if(it.startsWith("/"))it else "/$it"}).openConnection() as HttpURLConnection
-  if(c is HttpsURLConnection){c.sslSocketFactory=pinnedFactory();c.hostnameVerifier=HttpsURLConnection.getDefaultHostnameVerifier()}
+  if(c is HttpsURLConnection){c.sslSocketFactory=pinnedFactory();val platformVerifier=HttpsURLConnection.getDefaultHostnameVerifier();c.hostnameVerifier=HostnameVerifier{host,session->platformVerifier.verify(host,session)}}
   try{c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+cfg.token);c.setRequestProperty("Accept","application/json")
    if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray())}}
    val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream;val text=stream?.bufferedReader()?.use{it.readText()}?:"";if(code !in 200..299)error("HTTP "+code+" "+text);return text
@@ -61,19 +71,37 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  }
  private fun uploadFinalStatuses(){db.pendingStatuses().forEach{(id,status)->call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",status));db.markStatusReported(id)}}
  private fun fetchAndSend(){
+  db.expireStaleSubmissions()
   val r=JSONObject(call("/outbox?device_id="+cfg.deviceId+"&limit=20"));val a=r.optJSONArray("messages")?:JSONArray()
   for(i in 0 until a.length()){
-   val m=a.getJSONObject(i);val id=m.getString("id");val phone=m.getString("to");val body=m.getString("message")
-   val existed=db.saveOutgoingIfNew(id,phone,body);val current=db.getOutgoingStatus(id)
-   if(existed||current=="queued"||current=="failed"){
-    Log.i("JMGateway","sending outbox id=$id subscription="+cfg.subscriptionId+" to=$phone")
-    val mgr=if(android.os.Build.VERSION.SDK_INT>=22&&cfg.subscriptionId>=0)SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId) else @Suppress("DEPRECATION") SmsManager.getDefault()
-    val parts=mgr.divideMessage(body);db.prepareParts(id,parts.size);val sent=ArrayList<android.app.PendingIntent>()
-    parts.forEachIndexed{part,_->val pi=android.content.Intent(applicationContext,SmsStatusReceiver::class.java).putExtra("message_id",id).putExtra("part_index",part);sent.add(android.app.PendingIntent.getBroadcast(applicationContext,id.hashCode()*31+part,pi,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))}
-    try{mgr.sendMultipartTextMessage(phone,null,parts,sent,null)}catch(e:Exception){db.status(id,"queued");throw e}
-    call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status","submitted_to_sim"))
+   val m=try{a.getJSONObject(i)}catch(e:Exception){Log.w("JMGateway","skipping malformed outbox item");continue}
+   val id=try{m.getString("id")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without id");continue}
+   val phone=try{m.getString("to")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without recipient id=$id");continue}
+   val body=try{m.getString("message")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without body id=$id");continue}
+   val insertedNew=db.saveOutgoingIfNew(id,phone,body);val current=db.getOutgoingStatus(id)
+   if(insertedNew||((current=="queued"||current=="sending"||current=="failed")&&db.canRetry(id))){
+    try {
+     Log.i("JMGateway","sending outbox id=$id subscription="+cfg.subscriptionId)
+     db.beginSending(id)
+     val mgr=if(android.os.Build.VERSION.SDK_INT>=22&&cfg.subscriptionId>=0)SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId) else @Suppress("DEPRECATION") SmsManager.getDefault()
+     val parts=mgr.divideMessage(body)
+     if(parts.isEmpty()) throw IllegalArgumentException("Empty SMS body")
+     db.prepareParts(id,parts.size)
+     val sent=ArrayList<android.app.PendingIntent>()
+     parts.forEachIndexed{part,_->val pi=android.content.Intent(applicationContext,SmsStatusReceiver::class.java).putExtra("message_id",id).putExtra("part_index",part);sent.add(android.app.PendingIntent.getBroadcast(applicationContext,id.hashCode()*31+part,pi,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))}
+     mgr.sendMultipartTextMessage(phone,null,parts,sent,null)
+    } catch(e:Exception) {
+     val failedStatus=db.recordSendFailure(id)
+     Log.e("JMGateway","outbox send failed id=$id status=$failedStatus reason="+e.javaClass.simpleName)
+     if(failedStatus=="failed") try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status","failed")) } catch(reportError:Exception) { Log.w("JMGateway","failed to report permanent send failure") }
+     continue
+    }
+    db.markSubmitted(id)
+    try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status","submitted_to_sim")) }
+    catch(reportError:Exception) { Log.w("JMGateway","submitted status will be retried id=$id") }
    }else if(current=="submitted_to_sim"||current=="sent"||current=="failed"){
-    call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",current))
+    try { call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",current)) }
+    catch(reportError:Exception) { Log.w("JMGateway","status report will be retried id=$id") }
    }
   }
  }

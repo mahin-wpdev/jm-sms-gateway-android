@@ -6,15 +6,16 @@ import android.database.sqlite.SQLiteOpenHelper
 data class IncomingSms(val id:Long,val sender:String,val body:String,val receivedAt:Long)
 data class OutgoingSms(val id:String,val phone:String,val body:String)
 data class OutgoingSummary(val id:String,val phone:String,val body:String,val status:String,val createdAt:Long)
-class GatewayStore(c:Context):SQLiteOpenHelper(c,"jm_sms_gateway.db",null,3) {
+class GatewayStore(c:Context):SQLiteOpenHelper(c,"jm_sms_gateway.db",null,4) {
  override fun onCreate(db:SQLiteDatabase) {
   db.execSQL("CREATE TABLE incoming(id INTEGER PRIMARY KEY AUTOINCREMENT,sender TEXT NOT NULL,body TEXT NOT NULL,received_at INTEGER NOT NULL,uploaded INTEGER NOT NULL DEFAULT 0,UNIQUE(sender,body,received_at))")
-  db.execSQL("CREATE TABLE outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',created_at INTEGER NOT NULL,status_reported INTEGER NOT NULL DEFAULT 0,part_count INTEGER NOT NULL DEFAULT 0)")
+  db.execSQL("CREATE TABLE outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',created_at INTEGER NOT NULL,status_reported INTEGER NOT NULL DEFAULT 0,part_count INTEGER NOT NULL DEFAULT 0,send_attempts INTEGER NOT NULL DEFAULT 0,status_updated_at INTEGER NOT NULL DEFAULT 0)")
   db.execSQL("CREATE TABLE outgoing_parts(message_id TEXT NOT NULL,part_index INTEGER NOT NULL,success INTEGER NOT NULL,PRIMARY KEY(message_id,part_index))")
  }
  override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
   if(oldVersion<2){try{db.execSQL("ALTER TABLE outgoing ADD COLUMN part_count INTEGER NOT NULL DEFAULT 0")}catch(_:Exception){};db.execSQL("CREATE TABLE IF NOT EXISTS outgoing_parts(message_id TEXT NOT NULL,part_index INTEGER NOT NULL,success INTEGER NOT NULL,PRIMARY KEY(message_id,part_index))")}
   if(oldVersion<3){try{db.execSQL("ALTER TABLE outgoing ADD COLUMN part_count INTEGER NOT NULL DEFAULT 0")}catch(_:Exception){};db.execSQL("CREATE TABLE IF NOT EXISTS outgoing_parts(message_id TEXT NOT NULL,part_index INTEGER NOT NULL,success INTEGER NOT NULL,PRIMARY KEY(message_id,part_index))")}
+  if(oldVersion<4){db.execSQL("ALTER TABLE outgoing ADD COLUMN send_attempts INTEGER NOT NULL DEFAULT 0");db.execSQL("ALTER TABLE outgoing ADD COLUMN status_updated_at INTEGER NOT NULL DEFAULT 0");db.execSQL("UPDATE outgoing SET status_updated_at=created_at WHERE status_updated_at=0")}
  }
  @Synchronized fun saveIncoming(sender:String,body:String,at:Long){val v=ContentValues().apply{put("sender",sender);put("body",body);put("received_at",at)};writableDatabase.insertWithOnConflict("incoming",null,v,SQLiteDatabase.CONFLICT_IGNORE)}
  @Synchronized fun pendingIncoming():List<IncomingSms> = incomingQuery("WHERE uploaded=0 ORDER BY id LIMIT 50")
@@ -27,8 +28,13 @@ class GatewayStore(c:Context):SQLiteOpenHelper(c,"jm_sms_gateway.db",null,3) {
  @Synchronized fun markUploaded(ids:List<Long>){if(ids.isNotEmpty())writableDatabase.execSQL("UPDATE incoming SET uploaded=1 WHERE id IN ("+ids.joinToString(",")+")")}
  @Synchronized fun saveOutgoingIfNew(id:String,phone:String,body:String):Boolean{val v=ContentValues().apply{put("id",id);put("phone",phone);put("body",body);put("created_at",System.currentTimeMillis())};return writableDatabase.insertWithOnConflict("outgoing",null,v,SQLiteDatabase.CONFLICT_IGNORE)!=-1L}
  @Synchronized fun getOutgoingStatus(id:String):String?{readableDatabase.rawQuery("SELECT status FROM outgoing WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())return it.getString(0)};return null}
- @Synchronized fun prepareParts(id:String,count:Int){writableDatabase.delete("outgoing_parts","message_id=?",arrayOf(id));writableDatabase.execSQL("UPDATE outgoing SET status='submitted_to_sim',status_reported=0,part_count=? WHERE id=?",arrayOf<Any>(count,id))}
- @Synchronized fun status(id:String,s:String){writableDatabase.execSQL("UPDATE outgoing SET status=?,status_reported=0 WHERE id=?",arrayOf(s,id))}
+ @Synchronized fun canRetry(id:String,maxAttempts:Int=3):Boolean{readableDatabase.rawQuery("SELECT send_attempts FROM outgoing WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())return it.getInt(0)<maxAttempts};return false}
+ @Synchronized fun beginSending(id:String){writableDatabase.execSQL("UPDATE outgoing SET status='sending',send_attempts=send_attempts+1,status_reported=0,status_updated_at=? WHERE id=?",arrayOf(System.currentTimeMillis(),id))}
+ @Synchronized fun prepareParts(id:String,count:Int){writableDatabase.delete("outgoing_parts","message_id=?",arrayOf(id));writableDatabase.execSQL("UPDATE outgoing SET part_count=?,status_updated_at=? WHERE id=?",arrayOf<Any>(count,System.currentTimeMillis(),id))}
+ @Synchronized fun markSubmitted(id:String){writableDatabase.execSQL("UPDATE outgoing SET status='submitted_to_sim',status_updated_at=? WHERE id=?",arrayOf(System.currentTimeMillis(),id))}
+ @Synchronized fun recordSendFailure(id:String,maxAttempts:Int=3):String{writableDatabase.execSQL("UPDATE outgoing SET status=CASE WHEN send_attempts>=? THEN 'failed' ELSE 'queued' END,status_reported=0,status_updated_at=? WHERE id=?",arrayOf<Any>(maxAttempts,System.currentTimeMillis(),id));return getOutgoingStatus(id)?:"failed"}
+ @Synchronized fun expireStaleSubmissions(timeoutMs:Long=600000L){writableDatabase.execSQL("UPDATE outgoing SET status='failed',status_reported=0,status_updated_at=? WHERE status IN ('sending','submitted_to_sim') AND status_updated_at<?",arrayOf<Any>(System.currentTimeMillis(),System.currentTimeMillis()-timeoutMs))}
+ @Synchronized fun status(id:String,s:String){writableDatabase.execSQL("UPDATE outgoing SET status=?,status_reported=0,status_updated_at=? WHERE id=?",arrayOf(s,System.currentTimeMillis(),id))}
  @Synchronized fun recordPart(id:String,index:Int,success:Boolean){val v=ContentValues().apply{put("message_id",id);put("part_index",index);put("success",if(success)1 else 0)};writableDatabase.insertWithOnConflict("outgoing_parts",null,v,SQLiteDatabase.CONFLICT_IGNORE);val row=readableDatabase.rawQuery("SELECT part_count,(SELECT COUNT(*) FROM outgoing_parts WHERE message_id=?) FROM outgoing WHERE id=?",arrayOf(id,id)).use{if(it.moveToFirst())it.getInt(0) to it.getInt(1) else 0 to 0};if(row.first>0&&row.second>=row.first){val failed=readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing_parts WHERE message_id=? AND success=0",arrayOf(id)).use{if(it.moveToFirst())it.getInt(0)>0 else false};status(id,if(failed)"failed" else "sent")}}
  @Synchronized fun pendingStatuses():List<Pair<String,String>>{val out=mutableListOf<Pair<String,String>>();readableDatabase.rawQuery("SELECT id,status FROM outgoing WHERE status IN ('sent','failed') AND status_reported=0",null).use{c->while(c.moveToNext())out+=c.getString(0) to c.getString(1)};return out}
  @Synchronized fun markStatusReported(id:String){writableDatabase.execSQL("UPDATE outgoing SET status_reported=1 WHERE id=?",arrayOf(id))}

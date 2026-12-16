@@ -9,8 +9,10 @@ android {
         applicationId = "com.jmbroadband.smsgateway"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.1.6"
+        val releaseTag = System.getenv("GITHUB_REF_NAME") ?: System.getenv("APP_VERSION_TAG") ?: "v0.1.6+7"
+        val releaseParts = Regex("^v?([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$").matchEntire(releaseTag)
+        versionCode = releaseParts?.groupValues?.get(2)?.toInt() ?: 7
+        versionName = releaseParts?.groupValues?.get(1) ?: "0.1.6"
     }
     signingConfigs {
         create("release") {
@@ -40,4 +42,5 @@ kotlin {
 dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }
