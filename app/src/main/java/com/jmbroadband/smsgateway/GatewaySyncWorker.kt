@@ -34,7 +34,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
   finally{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueue(applicationContext,cfg.heartbeatMinutes)}
  }
  private fun pinnedFactory():SSLSocketFactory{
-  val expected="56118D6E76DB26C0CE4BEAFC8B946368169C950FD5686A9319432AE249215638"
+  val expected="12ADF3FAA5E6D51A15436D5991676B10E0381FFB5506C23E15B27F888CA9EAE6"
   val trust=object:X509TrustManager{
    override fun getAcceptedIssuers():Array<X509Certificate> = emptyArray()
    override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String){throw CertificateException("Client certificate not expected")}
