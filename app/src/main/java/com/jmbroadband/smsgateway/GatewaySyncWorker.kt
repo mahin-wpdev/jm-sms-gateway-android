@@ -47,9 +47,9 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
     detail.contains("INSTALLATION_ID_REQUIRED") -> "Server requires an installation ID. Update the app and sync again."
     detail.contains("DEVICE_OWNER_INVALID") -> "This gateway device has an invalid Admin/Reseller assignment. Ask Admin to review Settings → App."
     detail.contains("HTTP 401") -> "Device token or Device ID was rejected. Check the Admin device registration."
-    else -> "Sync failed: "+e.javaClass.simpleName
+    else -> ("Sync failed: "+e.javaClass.simpleName+": "+detail).take(220)
    }
-   Log.e("JMGateway","sync failed: "+e.javaClass.simpleName);Result.retry()
+   Log.e("JMGateway","sync failed: "+e.javaClass.simpleName, e);Result.retry()
   }
   finally{
    try{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)}
