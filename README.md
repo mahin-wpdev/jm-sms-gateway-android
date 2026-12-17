@@ -44,6 +44,11 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - Never share the device token.
 - TLS certificate rotation: first deploy the new certificate using the existing private key (same SPKI), or ship an app update with the new key SPKI in CERT_PIN_BACKUP while the old certificate is still active. Confirm the updated app is installed before rotating to a new key. Then promote the new pin to CERT_PIN_CURRENT and configure the next backup pin in a later release. Set pins in gradle.properties or override with Gradle project properties. Keep hostname verification enabled. The legacy leaf pin is retained temporarily so this app update does not strand installations on the currently deployed certificate; remove it only after the migration window.
 
+## Signed app updates
+- Automatic update downloads run only on unmetered networks. Settings → Check for updates now uses any connected network; if it is metered, the app asks for confirmation before downloading.
+- Releases publish a SHA-256 checksum and an RSA/SHA-256 detached signature. The app verifies the signature with the embedded update-verification public key and then cross-checks the signed checksum against GitHub's release API digest before installing.
+- GitHub Actions requires the UPDATE_CHECKSUM_PRIVATE_KEY_BASE64 repository secret. Store the base64-encoded PEM private key from the maintainer machine; never commit or upload the private key. The matching public key is embedded in UpdateSignatureVerifier.kt. On the maintainer machine, add the private key as a GitHub Actions secret with: base64 -w0 ~/.config/jm-sms-gateway/update-checksum-private.pem | gh secret set UPDATE_CHECKSUM_PRIVATE_KEY_BASE64 -R mahin-wpdev/jm-sms-gateway-android. The release workflow also refuses to build without the Android signing keystore and passwords.
+
 ## Build
 Use JDK 17+, Android SDK 35 and Gradle 8.14.8:
 ./gradlew assembleDebug

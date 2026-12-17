@@ -3,6 +3,7 @@ package com.jmbroadband.smsgateway
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,6 +18,10 @@ import java.security.MessageDigest
 class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         return try {
+            val manual = inputData.getBoolean("manual", false)
+            val allowMetered = inputData.getBoolean("allow_metered", false)
+            val connectivity = applicationContext.getSystemService(ConnectivityManager::class.java)
+            if (manual && connectivity.isActiveNetworkMetered && !allowMetered) return Result.failure()
             val release = JSONObject(get("https://api.github.com/repos/mahin-wpdev/jm-sms-gateway-android/releases/latest"))
             val tag = release.optString("tag_name")
             val remoteCode = tag.substringAfterLast('+').toLongOrNull() ?: return Result.success()
@@ -25,16 +30,29 @@ class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
             if (remoteCode <= localCode) return Result.success()
 
             val assets = release.optJSONArray("assets") ?: return Result.retry()
-            var apkUrl = ""; var expectedHash = ""
+            var apkUrl = ""; var expectedHash = ""; var checksumUrl = ""; var signatureUrl = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
-                if (asset.optString("name") == "jm-sms-gateway.apk") {
-                    apkUrl = asset.optString("browser_download_url")
-                    expectedHash = asset.optString("digest").removePrefix("sha256:").lowercase()
-                    break
+                when (asset.optString("name")) {
+                    "jm-sms-gateway.apk" -> {
+                        apkUrl = asset.optString("browser_download_url")
+                        expectedHash = asset.optString("digest").removePrefix("sha256:").lowercase()
+                    }
+                    "jm-sms-gateway.apk.sha256" -> checksumUrl = asset.optString("browser_download_url")
+                    "jm-sms-gateway.apk.sha256.sig" -> signatureUrl = asset.optString("browser_download_url")
                 }
             }
-            if (apkUrl.isBlank() || !apkUrl.startsWith("https://") || expectedHash.length != 64) return Result.retry()
+            if (apkUrl.isBlank() || checksumUrl.isBlank() || signatureUrl.isBlank() ||
+                !apkUrl.startsWith("https://") || !checksumUrl.startsWith("https://") ||
+                !signatureUrl.startsWith("https://") || expectedHash.length != 64) return Result.retry()
+            val checksumBytes = getBytes(checksumUrl)
+            val signatureBytes = getBytes(signatureUrl)
+            if (!UpdateSignatureVerifier.verify(checksumBytes, signatureBytes)) return Result.failure()
+            val checksumText = checksumBytes.toString(Charsets.UTF_8).trim()
+            val signedHash = checksumText.substringBefore(' ').lowercase()
+            val signedFilename = checksumText.substringAfterLast(' ').removePrefix("*")
+            if (signedHash.length != 64 || signedFilename != "jm-sms-gateway.apk") return Result.failure()
+            if (signedHash != expectedHash) return Result.failure()
             val dir = File(applicationContext.cacheDir, "updates").apply { mkdirs() }
             val apk = File(dir, "jm-sms-gateway.apk")
             download(apkUrl, apk)
@@ -47,7 +65,7 @@ class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
             showReadyNotification(tag)
             Result.success()
         } catch (e: Exception) {
-            android.util.Log.e("JMUpdate", "GitHub update check failed", e)
+            android.util.Log.e("JMUpdate", "GitHub update check failed: ${e.javaClass.simpleName}")
             Result.retry()
         }
     }
@@ -60,6 +78,16 @@ class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
             c.setRequestProperty("User-Agent", "JM-SMS-Gateway-Android")
             if (c.responseCode !in 200..299) error("GitHub API HTTP ${c.responseCode}")
             return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
+    private fun getBytes(url: String): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000; c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", "JM-SMS-Gateway-Android")
+            if (c.responseCode !in 200..299) error("Checksum download HTTP ${c.responseCode}")
+            return c.inputStream.use { it.readBytes() }
         } finally { c.disconnect() }
     }
 

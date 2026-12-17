@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.app.AlertDialog
 import android.os.Bundle
 import android.provider.Settings
 import android.telephony.SubscriptionManager
@@ -90,7 +92,19 @@ class MainActivity:Activity(){
   button(api,"Save API settings",true){cfg.baseUrl=url.text.toString();cfg.token=token.text.toString();cfg.deviceId=device.text.toString();GatewaySyncScheduler.start(this);Toast.makeText(this,"API settings saved",Toast.LENGTH_SHORT).show();render()}
   val sys=card(content);title(sys,"Background & sync");sys.addView(label("Heartbeat interval is controlled by PHPNuxBill Admin → Settings → App. Current server interval: ${cfg.heartbeatMinutes} minute(s).",12f,muted));button(sys,"⟳  Sync / handshake now"){GatewaySyncScheduler.enqueueNow(this);Toast.makeText(this,"Sync requested",Toast.LENGTH_SHORT).show()};button(sys,"Allow background operation"){try{startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:$packageName")))}catch(_:Exception){startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}}
   sys.addView(label("Xiaomi/MIUI: enable Autostart and set Battery saver to No restrictions. Android may defer background work under power-saving policies.",11f,muted))
-  val updates=card(content);title(updates,"App updates");updates.addView(label("Installed version: ${(packageManager.getPackageInfo(packageName,0).versionName ?: "unknown")}",12f,muted));updates.addView(label("GitHub checks automatically on app start and approximately every 12 hours.",11f,muted));button(updates,"Check for updates now",true){GitHubUpdateScheduler.start(this);Toast.makeText(this,"GitHub update check queued",Toast.LENGTH_SHORT).show()}
+  val updates=card(content);title(updates,"App updates");updates.addView(label("Installed version: ${(packageManager.getPackageInfo(packageName,0).versionName ?: "unknown")}",12f,muted));updates.addView(label("GitHub checks automatically on app start and approximately every 12 hours.",11f,muted));button(updates,"Check for updates now",true){
+   val connectivity=getSystemService(ConnectivityManager::class.java)
+   if(connectivity.isActiveNetworkMetered){
+    AlertDialog.Builder(this).setTitle("Use mobile data?")
+     .setMessage("Downloading an app update may use mobile data. Continue?")
+     .setNegativeButton("Cancel",null)
+     .setPositiveButton("Download"){_,_->GitHubUpdateScheduler.checkNow(this,true);Toast.makeText(this,"Update check queued",Toast.LENGTH_SHORT).show()}
+     .show()
+   }else{
+    GitHubUpdateScheduler.checkNow(this,false)
+    Toast.makeText(this,"Update check queued",Toast.LENGTH_SHORT).show()
+   }
+  }
   val about=card(content);about.addView(label("JM SMS Gateway  •  v${(packageManager.getPackageInfo(packageName,0).versionName ?: "unknown")}",13f,fg,true));about.addView(label("Independent PHPNuxBill SIM gateway.",11f,muted))
  }
  private fun askPermissions(){val p=mutableListOf(Manifest.permission.RECEIVE_SMS,Manifest.permission.SEND_SMS,Manifest.permission.READ_PHONE_STATE);if(android.os.Build.VERSION.SDK_INT>=33)p+=Manifest.permission.POST_NOTIFICATIONS;val missing=p.filter{checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED};if(missing.isNotEmpty())requestPermissions(missing.toTypedArray(),10)}

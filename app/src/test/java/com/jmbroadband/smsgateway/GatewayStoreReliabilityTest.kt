@@ -71,7 +71,7 @@ class GatewayStoreReliabilityTest {
     @Test fun staleSendingWithoutPendingIntentCanReturnToQueue() {
         queued()
         assertTrue(store.beginSending("sms-1"))
-        store.expireStaleSubmissions(0)
+        store.expireStaleSubmissions(-1)
         assertEquals("queued", store.getOutgoingStatus("sms-1"))
         assertTrue(store.canRetry("sms-1"))
     }
