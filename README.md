@@ -9,10 +9,10 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - SIM management is inside Settings; select the active subscription used for outgoing SMS. Subscription IDs are shown only in Diagnostics.
 - Dark and Light themes; saved preference, DayNight-compatible base theme, Dark default. Settings drafts survive tab switches and activity resume.
 - PHPNuxBill API URL, device token and device ID configured in Settings with HTTPS/token/device-ID validation; no server IP is prefilled.
-- Only incoming SMS from the configurable sender allowlist are saved locally and uploaded. Defaults: bKash, NAGAD and ROCKET; PHPNuxBill may add server-configured senders through the optional allowed_senders handshake field. Other senders are discarded before local persistence.
+- Only incoming SMS from the configurable sender allowlist are saved locally and uploaded. Defaults: bKash, NAGAD and ROCKET; PHPNuxBill may add server-configured senders through the optional allowed_senders handshake field; server-provided senders are stored separately from the editable local list. Other senders are discarded before local persistence.
 - Recognized bKash Personal, bKash Merchant and Nagad messages are processed through PHPNuxBill Auto-Recharge functions inside the API; no HTTP webhook is called. Unknown messages are kept in history, and Rocket remains history-only until its SMS format is verified.
 - Outgoing PHPNuxBill queue fetched and sent through the selected SIM.
-- SMS multipart send callbacks update local and server-side status.
+- SMS multipart send callbacks are handed to WorkManager for background DB updates and server sync. Stable per-part PendingIntent request codes are persisted in the local DB schema v6.
 - Duplicate-safe local message storage.
 
 ## Direct PHPNuxBill API
@@ -33,7 +33,7 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - Android SMS send callbacks are not handset delivery receipts. A missing callback is treated conservatively to avoid duplicate messages.
 
 ## Incoming SMS privacy and retention
-- Settings → Incoming SMS sender allowlist controls which originating sender IDs are accepted. The default list is bKash, NAGAD and ROCKET; PHPNuxBill-configured senders can be appended from the optional allowed_senders handshake field.
+- Settings → Incoming SMS sender allowlist controls which originating sender IDs are accepted. The default list is bKash, NAGAD and ROCKET; PHPNuxBill-configured senders can be supplied through the optional allowed_senders handshake field and are stored separately from the editable local list.
 - Non-allowlisted messages are discarded before they are persisted or uploaded.
 - A daily WorkManager job deletes only uploaded incoming rows older than 30 days. Unuploaded rows are retained until the server accepts them.
 - Log messages must never include SMS bodies, phone numbers, bearer tokens or raw server response bodies.
@@ -48,6 +48,10 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - Automatic update downloads run only on unmetered networks. Settings → Check for updates now uses any connected network; if it is metered, the app asks for confirmation before downloading.
 - Releases publish a SHA-256 checksum and an RSA/SHA-256 detached signature. The app verifies the signature with the embedded update-verification public key and then cross-checks the signed checksum against GitHub's release API digest before installing.
 - GitHub Actions requires the UPDATE_CHECKSUM_PRIVATE_KEY_BASE64 repository secret. Store the base64-encoded PEM private key from the maintainer machine; never commit or upload the private key. The matching public key is embedded in UpdateSignatureVerifier.kt. On the maintainer machine, add the private key as a GitHub Actions secret with: base64 -w0 ~/.config/jm-sms-gateway/update-checksum-private.pem | gh secret set UPDATE_CHECKSUM_PRIVATE_KEY_BASE64 -R mahin-wpdev/jm-sms-gateway-android. The release workflow also refuses to build without the Android signing keystore and passwords.
+
+## Encrypted settings compatibility
+- security-crypto is pinned to its stable 1.1.0 release. Google deprecated EncryptedSharedPreferences, MasterKey and the other APIs in this artifact in favour of platform APIs and direct Android Keystore use; there is no stable drop-in encrypted-SharedPreferences replacement.
+- Existing installations keep the encrypted preferences format so stored device tokens remain readable across upgrade. Do not replace it with plain SharedPreferences. A future migration must introduce a separately tested Android-Keystore-backed encrypted store and migrate values atomically before removing the legacy reader.
 
 ## Build
 Use JDK 17+, Android SDK 35 and Gradle 8.14.8:

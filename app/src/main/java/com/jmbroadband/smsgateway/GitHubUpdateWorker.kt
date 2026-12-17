@@ -22,7 +22,7 @@ class GitHubUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
             val allowMetered = inputData.getBoolean("allow_metered", false)
             val connectivity = applicationContext.getSystemService(ConnectivityManager::class.java)
             if (manual && connectivity.isActiveNetworkMetered && !allowMetered) return Result.failure()
-            val release = JSONObject(get("https://api.github.com/repos/mahin-wpdev/jm-sms-gateway-android/releases/latest"))
+            val release = JSONObject(get("https://api.github.com/repos/" + BuildConfig.GITHUB_REPOSITORY + "/releases/latest"))
             val tag = release.optString("tag_name")
             val remoteCode = tag.substringAfterLast('+').toLongOrNull() ?: return Result.success()
             val info = applicationContext.packageManager.getPackageInfo(applicationContext.packageName, 0)

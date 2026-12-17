@@ -20,7 +20,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.cert.CertificateException
 class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
- private val cfg=GatewayConfig(c);private val db=GatewayStore(c)
+ private val cfg=GatewayConfig.get(c);private val db=GatewayStore(c)
  override fun doWork():Result = synchronized(SYNC_LOCK) { runSync() }
  private fun runSync():Result {
   cfg.lastSyncAttempt=System.currentTimeMillis()
@@ -89,12 +89,32 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
     try {
      if(!db.beginSending(id)) continue
      Log.i("JMGateway","sending outbox id=$id")
-     val mgr=if(cfg.subscriptionId>=0)SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId) else applicationContext.getSystemService(SmsManager::class.java)
+     val mgr = if (cfg.subscriptionId >= 0) {
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+       applicationContext.getSystemService(SmsManager::class.java).createForSubscriptionId(cfg.subscriptionId)
+      } else {
+       @Suppress("DEPRECATION")
+       SmsManager.getSmsManagerForSubscriptionId(cfg.subscriptionId)
+      }
+     } else {
+      applicationContext.getSystemService(SmsManager::class.java)
+     }
      val parts=mgr.divideMessage(body)
      if(parts.isEmpty()) throw IllegalArgumentException("Empty SMS body")
      db.prepareParts(id,parts.size)
      val sent=ArrayList<android.app.PendingIntent>()
-     parts.forEachIndexed{part,_->val pi=android.content.Intent(applicationContext,SmsStatusReceiver::class.java).putExtra("message_id",id).putExtra("part_index",part);val pending=android.app.PendingIntent.getBroadcast(applicationContext,id.hashCode()*31+part,pi,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE);db.markPendingIntentRegistered(id);sent.add(pending)}
+     parts.forEachIndexed { part, _ ->
+      val requestCode = db.getPartRequestCode(id, part) ?: error("Missing persisted PendingIntent request code")
+      val callbackIntent = android.content.Intent(applicationContext, SmsStatusReceiver::class.java)
+       .putExtra("message_id", id)
+       .putExtra("part_index", part)
+      val pending = android.app.PendingIntent.getBroadcast(
+       applicationContext, requestCode, callbackIntent,
+       android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+      )
+      db.markPendingIntentRegistered(id)
+      sent.add(pending)
+     }
      mgr.sendMultipartTextMessage(phone,null,parts,sent,null)
     } catch(e:Exception) {
      val failedStatus=db.recordSendFailure(id)

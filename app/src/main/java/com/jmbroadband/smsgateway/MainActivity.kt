@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cfg = GatewayConfig(this)
+        cfg = GatewayConfig.get(this)
         dark = cfg.darkTheme
         delegate.localNightMode = if (dark) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
         askPermissions()
@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         val start = filterDateStart
         val end = filterDateEnd
         io.execute {
-            val result = GatewayStore(this).use { store ->
+            val result = GatewayStore(applicationContext).use { store ->
                 val newCounts = store.counts()
                 val inCount = store.incomingFilteredCount(query, start, end)
                 val outCount = store.outgoingFilteredCount(query, start, end)

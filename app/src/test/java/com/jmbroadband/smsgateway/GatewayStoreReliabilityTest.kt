@@ -61,6 +61,20 @@ class GatewayStoreReliabilityTest {
         assertFalse(store.beginSending("sms-1"))
     }
 
+    @Test fun pendingIntentRequestCodesAreStableAndStored() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 2)
+        val firstPartCode = store.getPartRequestCode("sms-1", 0)
+        val secondPartCode = store.getPartRequestCode("sms-1", 1)
+        assertNotNull(firstPartCode)
+        assertNotNull(secondPartCode)
+        assertNotEquals(firstPartCode, secondPartCode)
+        store.prepareParts("sms-1", 2)
+        assertEquals(firstPartCode, store.getPartRequestCode("sms-1", 0))
+        assertEquals(secondPartCode, store.getPartRequestCode("sms-1", 1))
+    }
+
     @Test fun beginSendingCompareAndSetAllowsOnlyOneSender() {
         queued()
         assertTrue(store.beginSending("sms-1"))
@@ -100,6 +114,9 @@ class GatewayStoreReliabilityTest {
             assertEquals(200L, cursor.getLong(5))
             assertEquals(0, cursor.getInt(6))
         }
-        assertEquals(5, upgraded.version)
+        upgraded.rawQuery("SELECT request_code FROM outgoing_parts LIMIT 0", null).use { cursor ->
+            assertEquals(1, cursor.columnCount)
+        }
+        assertEquals(6, upgraded.version)
     }
 }

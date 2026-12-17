@@ -16,7 +16,7 @@ class SmsReceiver : BroadcastReceiver() {
         if (parts.isEmpty()) return
 
         val sender = parts.first().originatingAddress ?: return
-        val config = GatewayConfig(context)
+        val config = GatewayConfig.get(context)
         if (!config.isSenderAllowed(sender)) return
 
         val body = parts.joinToString("") { it.messageBody ?: "" }

@@ -7,7 +7,7 @@ All requests require a unique per-device Bearer token and HTTPS. The Android cli
 ## GET handshake
 Path: /handshake?device_id=01
 
-Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count and incoming message count.
+Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count and incoming message count. Optional additive field: allowed_senders, an array of PHPNuxBill-configured sender IDs that the Android app adds to its local sender allowlist. Existing handshake fields and endpoint semantics are unchanged.
 
 ## POST incoming
 Path: /incoming

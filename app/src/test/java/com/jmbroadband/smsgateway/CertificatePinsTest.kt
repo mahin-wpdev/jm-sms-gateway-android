@@ -16,6 +16,12 @@ class CertificatePinsTest {
         }
     }
 
+    @Test fun currentVpsSpkiPinIsConfigured() {
+        assertTrue(CertificatePins.configuredPins().contains(
+            "BD5D08CCABDDBEE999768F4212C10A940C9BFCDED1ECB1D907A02562B1863069"
+        ))
+    }
+
     @Test fun matchesGeneratedSelfSignedCertificateBySpkiPin() {
         val certificate = generatedSelfSignedCertificate()
         val pin = CertificatePins.spkiSha256(certificate)

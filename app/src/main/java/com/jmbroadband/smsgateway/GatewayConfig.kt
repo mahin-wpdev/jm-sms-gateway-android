@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-class GatewayConfig(context: Context) {
+class GatewayConfig private constructor(context: Context) {
     private val p = run {
         val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         val encrypted = EncryptedSharedPreferences.create(
@@ -78,18 +78,18 @@ class GatewayConfig(context: Context) {
     fun isSenderAllowed(sender: String): Boolean {
         val normalizedSender = normalizeSender(sender)
         if (normalizedSender.isBlank()) return false
-        return senderAllowlist.split(',', '\n', ';')
-            .map(::normalizeSender)
+        val configured = senderAllowlist.split(',', '\n', ';') +
+            (p.getString("server_sender_allowlist", "") ?: "").split(',', '\n', ';')
+        return configured.map(::normalizeSender)
             .filter(String::isNotBlank)
-            .any { allowed -> normalizedSender == allowed || normalizedSender.contains(allowed) }
+            .any { allowed -> normalizedSender == allowed || normalizedSender.startsWith(allowed) }
     }
 
     fun mergeServerSenders(senders: List<String>) {
-        val merged = (senderAllowlist.split(',', '\n', ';') + senders)
-            .map(String::trim)
+        val normalized = senders.map(String::trim)
             .filter(String::isNotBlank)
             .distinctBy(::normalizeSender)
-        senderAllowlist = merged.joinToString(", ")
+        p.edit().putString("server_sender_allowlist", normalized.joinToString(", ")).apply()
     }
 
     private fun normalizeSender(value: String): String =
@@ -105,5 +105,13 @@ class GatewayConfig(context: Context) {
 
     companion object {
         const val DEFAULT_SENDERS = "bKash, NAGAD, ROCKET"
+
+        @Volatile private var instance: GatewayConfig? = null
+
+        fun get(context: Context): GatewayConfig {
+            return instance ?: synchronized(this) {
+                instance ?: GatewayConfig(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }
