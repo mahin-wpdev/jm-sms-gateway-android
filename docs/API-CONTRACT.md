@@ -2,12 +2,12 @@
 
 Base URL: https://160.236.59.73/api/sms-gateway/v1/
 
-All requests require a unique per-device Bearer token and HTTPS. The Android client validates the system certificate chain and pins one or more SHA-256 Subject Public Key Info (SPKI) hashes; the previous leaf fingerprint is temporarily accepted during migration.
+All requests require a unique per-device Bearer token and HTTPS. New app builds also send a persistent X-Installation-ID UUID. The first authenticated request binds it to the registered device; later requests must match. Legacy installations remain temporarily compatible until first binding. The Android client validates the system certificate chain and pins one or more SHA-256 Subject Public Key Info (SPKI) hashes; the previous leaf fingerprint is temporarily accepted during migration.
 
 ## GET handshake
 Path: /handshake?device_id=01
 
-Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count and incoming message count. Optional additive field: allowed_senders, an array of PHPNuxBill-configured sender IDs that the Android app adds to its local sender allowlist. Existing handshake fields and endpoint semantics are unchanged.
+Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count and incoming message count. Optional additive fields: allowed_senders, an array of PHPNuxBill-configured sender IDs that the Android app adds to its local sender allowlist; device_owner_type and device_owner_label, returned from the server-side device assignment for display only. The client cannot set or override reseller ownership. Existing handshake fields and endpoint semantics are unchanged.
 
 ## POST incoming
 Path: /incoming
@@ -29,5 +29,7 @@ Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android
 
 ## Security
 - Device tokens are hashed at rest.
+- Device owner (Admin or a specific Reseller) is stored server-side and determines SMS routing and incoming payment ownership.
+- Installation ID is bound to the registered device on first request; mismatched installations are rejected.
 - No PHPNuxBill admin credentials are embedded in the APK.
 - API requires HTTPS; app pins one or more certificate SPKI SHA-256 hashes and retains the previous leaf pin during migration.

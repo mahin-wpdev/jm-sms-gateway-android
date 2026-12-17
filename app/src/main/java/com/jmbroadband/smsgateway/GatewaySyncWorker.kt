@@ -29,6 +29,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    Log.i("JMGateway","handshake starting")
    val hs=JSONObject(call("/handshake?device_id="+cfg.deviceId))
    if(!hs.optBoolean("success"))error("Handshake rejected")
+   cfg.deviceOwnerLabel = hs.optString("device_owner_label", "Not assigned")
    hs.optJSONArray("allowed_senders")?.let { senders ->
     cfg.mergeServerSenders((0 until senders.length()).mapNotNull { senders.optString(it).takeIf(String::isNotBlank) })
    }
@@ -39,7 +40,17 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    uploadIncoming();fetchAndSend();uploadFinalStatuses()
    cfg.lastError=""
    Result.success()
-  }catch(e:Exception){cfg.lastError="Sync failed: "+e.javaClass.simpleName;Log.e("JMGateway","sync failed: "+e.javaClass.simpleName);Result.retry()}
+  }catch(e:Exception){
+   val detail=e.message.orEmpty()
+   cfg.lastError=when {
+    detail.contains("DEVICE_MISMATCH") -> "This installation is not bound to this gateway device. Ask Admin to reset the device binding."
+    detail.contains("INSTALLATION_ID_REQUIRED") -> "Server requires an installation ID. Update the app and sync again."
+    detail.contains("DEVICE_OWNER_INVALID") -> "This gateway device has an invalid Admin/Reseller assignment. Ask Admin to review Settings → App."
+    detail.contains("HTTP 401") -> "Device token or Device ID was rejected. Check the Admin device registration."
+    else -> "Sync failed: "+e.javaClass.simpleName
+   }
+   Log.e("JMGateway","sync failed: "+e.javaClass.simpleName);Result.retry()
+  }
   finally{
    try{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)}
    finally{db.close()}
@@ -64,7 +75,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  private fun call(path:String,method:String="GET",body:JSONObject?=null):String{
   val c=URL(cfg.baseUrl.trimEnd('/')+path.let{if(it.startsWith("/"))it else "/$it"}).openConnection() as HttpURLConnection
   if(c is HttpsURLConnection){c.sslSocketFactory=pinnedFactory();val platformVerifier=HttpsURLConnection.getDefaultHostnameVerifier();c.hostnameVerifier=HostnameVerifier{host,session->platformVerifier.verify(host,session)}}
-  try{c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+cfg.token);c.setRequestProperty("Accept","application/json")
+  try{c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+cfg.token);c.setRequestProperty("X-Installation-ID",cfg.installationId);c.setRequestProperty("Accept","application/json")
    if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray())}}
    val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream;val text=stream?.bufferedReader()?.use{it.readText()}?:"";if(code !in 200..299)error("HTTP "+code+" "+text);return text
   }finally{c.disconnect()}

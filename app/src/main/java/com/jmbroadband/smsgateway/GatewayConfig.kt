@@ -55,6 +55,19 @@ class GatewayConfig private constructor(context: Context) {
         get() = p.getString("device_id", "") ?: ""
         set(value) { p.edit().putString("device_id", value.trim()).apply() }
 
+    val installationId: String
+        get() {
+            val existing = p.getString("installation_id", "") ?: ""
+            if (existing.isNotBlank()) return existing
+            val generated = java.util.UUID.randomUUID().toString()
+            p.edit().putString("installation_id", generated).commit()
+            return p.getString("installation_id", generated) ?: generated
+        }
+
+    var deviceOwnerLabel: String
+        get() = p.getString("device_owner_label", "Not assigned") ?: "Not assigned"
+        set(value) { p.edit().putString("device_owner_label", value.take(120)).apply() }
+
     var subscriptionId: Int
         get() = p.getInt("subscription_id", -1)
         set(value) { p.edit().putInt("subscription_id", value).apply() }

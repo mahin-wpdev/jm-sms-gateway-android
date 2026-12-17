@@ -274,6 +274,7 @@ class MainActivity : AppCompatActivity() {
             if (configured) green else Color.rgb(245, 166, 55),
             true
         ))
+        overview.addView(label("Device owner: " + cfg.deviceOwnerLabel, 12f, muted, true))
         gap(overview, 12)
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("Incoming pending" to counts.first, "Outgoing queued" to counts.second).forEach { item ->
@@ -534,6 +535,8 @@ class MainActivity : AppCompatActivity() {
 
         val diagnostics = card(content)
         title(diagnostics, "Diagnostics")
+        diagnostics.addView(label("Installation ID: " + cfg.installationId, 11f, muted))
+        diagnostics.addView(label("Server-assigned owner: " + cfg.deviceOwnerLabel, 11f, muted))
         if (subIds.isEmpty()) diagnostics.addView(label("No subscription IDs available.", 11f, muted))
         else subIds.forEachIndexed { index, id ->
             diagnostics.addView(label("SIM " + (index + 1) + " subscription ID: " + id, 11f, muted))
