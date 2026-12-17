@@ -13,7 +13,7 @@ data class OutgoingSummary(val id: String, val phone: String, val body: String, 
 class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationContext, "jm_sms_gateway.db", null, DATABASE_VERSION) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE incoming(id INTEGER PRIMARY KEY AUTOINCREMENT,sender TEXT NOT NULL,body TEXT NOT NULL,received_at INTEGER NOT NULL,uploaded INTEGER NOT NULL DEFAULT 0,UNIQUE(sender,body,received_at))")
-        db.execSQL("CREATE TABLE outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',created_at INTEGER NOT NULL,status_reported INTEGER NOT NULL DEFAULT 0,part_count INTEGER NOT NULL DEFAULT 0,send_attempts INTEGER NOT NULL DEFAULT 0,status_updated_at INTEGER NOT NULL DEFAULT 0,pi_registered INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',created_at INTEGER NOT NULL,status_reported INTEGER NOT NULL DEFAULT 0,part_count INTEGER NOT NULL DEFAULT 0,send_attempts INTEGER NOT NULL DEFAULT 0,status_updated_at INTEGER NOT NULL DEFAULT 0,pi_registered INTEGER NOT NULL DEFAULT 0,retryable INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE outgoing_parts(message_id TEXT NOT NULL,part_index INTEGER NOT NULL,success INTEGER NOT NULL,request_code INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(message_id,part_index))")
     }
 
@@ -34,6 +34,9 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
         }
         if (oldVersion < 6) {
             db.execSQL("ALTER TABLE outgoing_parts ADD COLUMN request_code INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE outgoing ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -155,9 +158,8 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
     }
 
     @Synchronized
-    fun canRetry(id: String, maxAttempts: Int = 3): Boolean {
-        readableDatabase.rawQuery("SELECT send_attempts FROM outgoing WHERE id=? AND status='queued'", arrayOf(id)).use { if (it.moveToFirst()) return it.getInt(0) < maxAttempts }
-        return false
+    fun canRetry(id: String, maxAttempts: Int = Int.MAX_VALUE): Boolean {
+        readableDatabase.rawQuery("SELECT 1 FROM outgoing WHERE id=? AND status='queued'", arrayOf(id)).use { return it.moveToFirst() }
     }
 
     @Synchronized
@@ -219,13 +221,15 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
 
     @Synchronized
     fun recordSendFailure(id: String, maxAttempts: Int = 3): String {
-        writableDatabase.execSQL("UPDATE outgoing SET status=CASE WHEN pi_registered=1 OR send_attempts>=? THEN 'failed' ELSE 'queued' END,status_reported=0,status_updated_at=? WHERE id=? AND status='sending'", arrayOf<Any>(maxAttempts, System.currentTimeMillis(), id))
+        writableDatabase.execSQL("UPDATE outgoing SET status=CASE WHEN pi_registered=1 THEN 'failed' ELSE 'queued' END,retryable=0,status_reported=0,status_updated_at=? WHERE id=? AND status='sending'", arrayOf<Any>(System.currentTimeMillis(), id))
         return getOutgoingStatus(id) ?: "failed"
     }
 
     @Synchronized
     fun expireStaleSubmissions(timeoutMs: Long = 600000L) {
-        writableDatabase.execSQL("UPDATE outgoing SET status='queued',status_reported=0,status_updated_at=? WHERE status='sending' AND pi_registered=0 AND status_updated_at<?", arrayOf<Any>(System.currentTimeMillis(), System.currentTimeMillis() - timeoutMs))
+        val now = System.currentTimeMillis()
+        writableDatabase.execSQL("UPDATE outgoing SET status='queued',retryable=0,status_reported=0,status_updated_at=? WHERE status='sending' AND pi_registered=0 AND status_updated_at<?", arrayOf<Any>(now, now - timeoutMs))
+        writableDatabase.execSQL("UPDATE outgoing SET status='failed',retryable=0,status_reported=0,status_updated_at=? WHERE status='sending' AND pi_registered=1 AND status_updated_at<?", arrayOf<Any>(now, now - timeoutMs))
     }
 
     @Synchronized
@@ -244,7 +248,7 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
             if (counts.first > 0 && counts.second >= counts.first) {
                 val hasFailure = db.rawQuery("SELECT COUNT(*) FROM outgoing_parts WHERE message_id=? AND success=0", arrayOf(id))
                     .use { it.moveToFirst() && it.getInt(0) > 0 }
-                db.execSQL("UPDATE outgoing SET status=?,status_reported=0,status_updated_at=? WHERE id=? AND status IN ('sending','submitted_to_sim')", arrayOf<Any>(if (hasFailure) "failed" else "sent", System.currentTimeMillis(), id))
+                db.execSQL("UPDATE outgoing SET status=?,retryable=?,status_reported=0,status_updated_at=? WHERE id=? AND status IN ('sending','submitted_to_sim')", arrayOf<Any>(if (hasFailure) "failed" else "sent", if (hasFailure) 1 else 0, System.currentTimeMillis(), id))
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -253,8 +257,12 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
     @Synchronized
     fun pendingStatuses(): List<Pair<String, String>> {
         val result = mutableListOf<Pair<String, String>>()
-        readableDatabase.rawQuery("SELECT id,status FROM outgoing WHERE status IN ('sent','failed') AND status_reported=0", null).use { cursor ->
-            while (cursor.moveToNext()) result += cursor.getString(0) to cursor.getString(1)
+        readableDatabase.rawQuery("SELECT id,status,retryable FROM outgoing WHERE status IN ('sent','failed') AND status_reported=0", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val status = cursor.getString(1)
+                val retryable = cursor.getInt(2) == 1
+                result += cursor.getString(0) to if (status == "failed" && !retryable) "manual_review" else status
+            }
         }
         return result
     }
@@ -264,10 +272,22 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
         writableDatabase.execSQL("UPDATE outgoing SET status_reported=1 WHERE id=?", arrayOf(id))
     }
 
+    @Synchronized
+    fun requeueManualReviewFromServer(id: String): Boolean {
+        val statement = writableDatabase.compileStatement("UPDATE outgoing SET status='queued',retryable=0,status_reported=0,status_updated_at=? WHERE id=? AND status='failed' AND status_reported=1 AND retryable=0")
+        return try { statement.bindLong(1, System.currentTimeMillis()); statement.bindString(2,id); statement.executeUpdateDelete() == 1 } finally { statement.close() }
+    }
+
+    @Synchronized
+    fun requeueConfirmedFailures(): Int {
+        val statement = writableDatabase.compileStatement("UPDATE outgoing SET status='queued',retryable=0,status_reported=0,status_updated_at=? WHERE status='failed' AND retryable=1 AND status_reported=1")
+        return try { statement.bindLong(1, System.currentTimeMillis()); statement.executeUpdateDelete() } finally { statement.close() }
+    }
+
     fun counts(): Pair<Int, Int> =
-        count("SELECT COUNT(*) FROM incoming WHERE uploaded=0") to count("SELECT COUNT(*) FROM outgoing WHERE status='queued'")
+        count("SELECT COUNT(*) FROM incoming WHERE uploaded=0") to count("SELECT COUNT(*) FROM outgoing WHERE status IN ('queued','sending','submitted_to_sim','failed')")
 
     companion object {
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
     }
 }

@@ -86,7 +86,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
   val r=JSONObject(call("/incoming","POST",JSONObject().put("device_id",cfg.deviceId).put("messages",a)))
   val accepted=r.optJSONArray("accepted_local_ids")?:JSONArray();db.markUploaded((0 until accepted.length()).map{accepted.getLong(it)})
  }
- private fun uploadFinalStatuses(){db.pendingStatuses().forEach{(id,status)->call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",status));db.markStatusReported(id)}}
+ private fun uploadFinalStatuses(){db.pendingStatuses().forEach{(id,status)->call("/outbox/"+id+"/status","POST",JSONObject().put("device_id",cfg.deviceId).put("status",status));db.markStatusReported(id)};db.requeueConfirmedFailures()}
  private fun fetchAndSend(){
   db.expireStaleSubmissions()
   val r=JSONObject(call("/outbox?device_id="+cfg.deviceId+"&limit=20"));val a=r.optJSONArray("messages")?:JSONArray()
@@ -95,7 +95,10 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    val id=try{m.getString("id")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without id");continue}
    val phone=try{m.getString("to")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without recipient id=$id");continue}
    val body=try{m.getString("message")}catch(e:Exception){Log.w("JMGateway","skipping outbox item without body id=$id");continue}
-   val insertedNew=db.saveOutgoingIfNew(id,phone,body);val current=db.getOutgoingStatus(id)
+   val insertedNew=db.saveOutgoingIfNew(id,phone,body)
+   var current=db.getOutgoingStatus(id)
+   if(current=="failed" && m.optString("status")=="queued") db.requeueManualReviewFromServer(id)
+   current=db.getOutgoingStatus(id)
    if(insertedNew || (current=="queued" && db.canRetry(id))){
     try {
      if(!db.beginSending(id)) continue

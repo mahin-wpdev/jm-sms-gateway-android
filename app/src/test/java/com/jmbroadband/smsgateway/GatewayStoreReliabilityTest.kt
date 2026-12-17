@@ -61,6 +61,30 @@ class GatewayStoreReliabilityTest {
         assertFalse(store.beginSending("sms-1"))
     }
 
+    @Test fun adminServerRequeueCanRetryManualReviewOnlyAfterServerApproval() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 1)
+        store.markPendingIntentRegistered("sms-1")
+        store.recordSendFailure("sms-1")
+        store.markStatusReported("sms-1")
+        assertTrue(store.requeueManualReviewFromServer("sms-1"))
+        assertEquals("queued", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.canRetry("sms-1"))
+    }
+
+    @Test fun uncertainSendFailureIsHeldForAdminReviewAndNeverBlindlyRetried() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 1)
+        store.markPendingIntentRegistered("sms-1")
+        assertEquals("failed", store.recordSendFailure("sms-1"))
+        assertEquals(listOf("sms-1" to "manual_review"), store.pendingStatuses())
+        store.markStatusReported("sms-1")
+        assertEquals(0, store.requeueConfirmedFailures())
+        assertEquals("failed", store.getOutgoingStatus("sms-1"))
+    }
+
     @Test fun pendingIntentRequestCodesAreStableAndStored() {
         queued()
         assertTrue(store.beginSending("sms-1"))
@@ -114,9 +138,13 @@ class GatewayStoreReliabilityTest {
             assertEquals(200L, cursor.getLong(5))
             assertEquals(0, cursor.getInt(6))
         }
+        upgraded.rawQuery("SELECT retryable FROM outgoing WHERE id='legacy-1'", null).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
         upgraded.rawQuery("SELECT request_code FROM outgoing_parts LIMIT 0", null).use { cursor ->
             assertEquals(1, cursor.columnCount)
         }
-        assertEquals(6, upgraded.version)
+        assertEquals(7, upgraded.version)
     }
 }
