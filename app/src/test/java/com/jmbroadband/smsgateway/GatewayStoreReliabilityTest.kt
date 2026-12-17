@@ -1,0 +1,105 @@
+package com.jmbroadband.smsgateway
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import org.robolectric.RuntimeEnvironment
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class GatewayStoreReliabilityTest {
+    private lateinit var context: Context
+    private lateinit var store: GatewayStore
+
+    @Before fun setUp() {
+        context = RuntimeEnvironment.getApplication()
+        context.deleteDatabase("jm_sms_gateway.db")
+        store = GatewayStore(context)
+    }
+
+    @After fun tearDown() {
+        store.close()
+        context.deleteDatabase("jm_sms_gateway.db")
+    }
+
+    private fun queued(id: String = "sms-1") {
+        assertTrue(store.saveOutgoingIfNew(id, "+8801700000000", "test body"))
+    }
+
+    @Test fun submittedToSimIsNeverExpiredOrRetried() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 1)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.expireStaleSubmissions(0)
+        assertEquals("submitted_to_sim", store.getOutgoingStatus("sms-1"))
+        assertFalse(store.canRetry("sms-1"))
+        assertFalse(store.beginSending("sms-1"))
+    }
+
+    @Test fun partialMultipartFailureIsNotReportedOrRetriedUntilEveryPartReturns() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 2)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.recordPart("sms-1", 0, false)
+        assertEquals("submitted_to_sim", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.pendingStatuses().isEmpty())
+        assertFalse(store.beginSending("sms-1"))
+        store.recordPart("sms-1", 1, true)
+        assertEquals("failed", store.getOutgoingStatus("sms-1"))
+        assertEquals(listOf("sms-1" to "failed"), store.pendingStatuses())
+        assertFalse(store.beginSending("sms-1"))
+    }
+
+    @Test fun beginSendingCompareAndSetAllowsOnlyOneSender() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        assertFalse(store.beginSending("sms-1"))
+        assertEquals("sending", store.getOutgoingStatus("sms-1"))
+    }
+
+    @Test fun staleSendingWithoutPendingIntentCanReturnToQueue() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.expireStaleSubmissions(0)
+        assertEquals("queued", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.canRetry("sms-1"))
+    }
+
+    @Test fun migrationFromVersionFourPreservesOutgoingRows() {
+        store.close()
+        context.deleteDatabase("jm_sms_gateway.db")
+        val file: File = context.getDatabasePath("jm_sms_gateway.db")
+        file.parentFile?.mkdirs()
+        val legacy = SQLiteDatabase.openOrCreateDatabase(file, null)
+        legacy.execSQL("CREATE TABLE outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',created_at INTEGER NOT NULL,status_reported INTEGER NOT NULL DEFAULT 0,part_count INTEGER NOT NULL DEFAULT 0,send_attempts INTEGER NOT NULL DEFAULT 0,status_updated_at INTEGER NOT NULL DEFAULT 0)")
+        legacy.execSQL("CREATE TABLE outgoing_parts(message_id TEXT NOT NULL,part_index INTEGER NOT NULL,success INTEGER NOT NULL,PRIMARY KEY(message_id,part_index))")
+        legacy.execSQL("INSERT INTO outgoing(id,phone,body,status,created_at,part_count,send_attempts,status_updated_at) VALUES('legacy-1','+8801700000000','legacy body','submitted_to_sim',100,2,1,200)")
+        legacy.version = 4
+        legacy.close()
+
+        store = GatewayStore(context)
+        val upgraded = store.writableDatabase
+        upgraded.rawQuery("SELECT phone,body,status,part_count,send_attempts,status_updated_at,pi_registered FROM outgoing WHERE id='legacy-1'", null).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("+8801700000000", cursor.getString(0))
+            assertEquals("legacy body", cursor.getString(1))
+            assertEquals("submitted_to_sim", cursor.getString(2))
+            assertEquals(2, cursor.getInt(3))
+            assertEquals(1, cursor.getInt(4))
+            assertEquals(200L, cursor.getLong(5))
+            assertEquals(0, cursor.getInt(6))
+        }
+        assertEquals(5, upgraded.version)
+    }
+}
