@@ -27,6 +27,7 @@ class GatewayStore(c:Context):SQLiteOpenHelper(c,"jm_sms_gateway.db",null,5) {
  @Synchronized fun outgoingCount():Int=count("SELECT COUNT(*) FROM outgoing")
  private fun count(sql:String):Int=readableDatabase.rawQuery(sql,null).use{if(it.moveToFirst())it.getInt(0) else 0}
  @Synchronized fun markUploaded(ids:List<Long>){if(ids.isNotEmpty())writableDatabase.execSQL("UPDATE incoming SET uploaded=1 WHERE id IN ("+ids.joinToString(",")+")")}
+ @Synchronized fun deleteUploadedIncomingOlderThan(cutoff:Long):Int = writableDatabase.delete("incoming","uploaded=1 AND received_at<?",arrayOf(cutoff.toString()))
  @Synchronized fun saveOutgoingIfNew(id:String,phone:String,body:String):Boolean{val v=ContentValues().apply{put("id",id);put("phone",phone);put("body",body);put("created_at",System.currentTimeMillis())};return writableDatabase.insertWithOnConflict("outgoing",null,v,SQLiteDatabase.CONFLICT_IGNORE)!=-1L}
  @Synchronized fun getOutgoingStatus(id:String):String?{readableDatabase.rawQuery("SELECT status FROM outgoing WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())return it.getString(0)};return null}
  @Synchronized fun canRetry(id:String,maxAttempts:Int=3):Boolean{readableDatabase.rawQuery("SELECT send_attempts FROM outgoing WHERE id=? AND status='queued'",arrayOf(id)).use{if(it.moveToFirst())return it.getInt(0)<maxAttempts};return false}

@@ -9,7 +9,7 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - SIM management is inside Settings; select the active subscription used for outgoing SMS.
 - Dark and Light themes; saved preference, Dark default.
 - PHPNuxBill API URL, device token and device ID configured in Settings.
-- Incoming SMS saved locally and uploaded directly to the PHPNuxBill API.
+- Only incoming SMS from the configurable sender allowlist are saved locally and uploaded. Defaults: bKash, NAGAD and ROCKET; PHPNuxBill may add server-configured senders through the optional allowed_senders handshake field. Other senders are discarded before local persistence.
 - Recognized bKash Personal, bKash Merchant and Nagad messages are processed through PHPNuxBill Auto-Recharge functions inside the API; no HTTP webhook is called. Unknown messages are kept in history, and Rocket remains history-only until its SMS format is verified.
 - Outgoing PHPNuxBill queue fetched and sent through the selected SIM.
 - SMS multipart send callbacks update local and server-side status.
@@ -31,6 +31,12 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - submitted_to_sim and sent messages are never automatically expired or resent. submitted_to_sim means Android accepted the send request; it is not a delivery receipt.
 - Multipart callbacks are recorded per part. The message is reported as sent or failed only after every part callback arrives. A partially submitted multipart message is never automatically resent, even if one part reports failure.
 - Android SMS send callbacks are not handset delivery receipts. A missing callback is treated conservatively to avoid duplicate messages.
+
+## Incoming SMS privacy and retention
+- Settings → Incoming SMS sender allowlist controls which originating sender IDs are accepted. The default list is bKash, NAGAD and ROCKET; PHPNuxBill-configured senders can be appended from the optional allowed_senders handshake field.
+- Non-allowlisted messages are discarded before they are persisted or uploaded.
+- A daily WorkManager job deletes only uploaded incoming rows older than 30 days. Unuploaded rows are retained until the server accepts them.
+- Log messages must never include SMS bodies, phone numbers, bearer tokens or raw server response bodies.
 
 ## Security
 - HTTPS with pinned VPS certificate fingerprint in GatewaySyncWorker.kt.

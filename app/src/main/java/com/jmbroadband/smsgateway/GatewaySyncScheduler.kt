@@ -5,6 +5,8 @@ import java.util.concurrent.TimeUnit
 object GatewaySyncScheduler {
  private const val UNIQUE_SYNC_WORK = "jm-sms-sync"
  fun start(c:Context){
+  val retention=PeriodicWorkRequestBuilder<IncomingRetentionWorker>(1,TimeUnit.DAYS).build()
+  WorkManager.getInstance(c).enqueueUniquePeriodicWork(IncomingRetentionWorker.UNIQUE_NAME,ExistingPeriodicWorkPolicy.KEEP,retention)
   val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
   val data=Data.Builder().putBoolean("heartbeat",true).build()
   val req=OneTimeWorkRequestBuilder<GatewaySyncWorker>().setInputData(data).setConstraints(constraints).build()
