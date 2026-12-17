@@ -5,7 +5,14 @@ plugins {
 android {
     namespace = "com.jmbroadband.smsgateway"
     compileSdk = 35
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
+        val currentCertPin = providers.gradleProperty("CERT_PIN_CURRENT").orElse("BD5D08CCABDBBEE999768F4212C10A940C9BFCDED1ECB1D907A02562B1863069").get()
+        val backupCertPin = providers.gradleProperty("CERT_PIN_BACKUP").orElse("").get()
+        buildConfigField("String", "CERT_PIN_CURRENT", "\"$currentCertPin\"")
+        buildConfigField("String", "CERT_PIN_BACKUP", "\"$backupCertPin\"")
         applicationId = "com.jmbroadband.smsgateway"
         minSdk = 26
         targetSdk = 35

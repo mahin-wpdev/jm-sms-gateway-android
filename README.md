@@ -39,9 +39,10 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 - Log messages must never include SMS bodies, phone numbers, bearer tokens or raw server response bodies.
 
 ## Security
-- HTTPS with pinned VPS certificate fingerprint in GatewaySyncWorker.kt.
+- HTTPS with system certificate-chain validation plus SHA-256 SPKI public-key pins. The previous leaf-certificate fingerprint remains as a temporary compatibility pin in the new client.
 - Device-specific Bearer token; server stores only its SHA-256 hash.
-- Never share the device token. Changing the VPS TLS certificate requires updating the pin and rebuilding the app.
+- Never share the device token.
+- TLS certificate rotation: first deploy the new certificate using the existing private key (same SPKI), or ship an app update with the new key SPKI in CERT_PIN_BACKUP while the old certificate is still active. Confirm the updated app is installed before rotating to a new key. Then promote the new pin to CERT_PIN_CURRENT and configure the next backup pin in a later release. Set pins in gradle.properties or override with Gradle project properties. Keep hostname verification enabled. The legacy leaf pin is retained temporarily so this app update does not strand installations on the currently deployed certificate; remove it only after the migration window.
 
 ## Build
 Use JDK 17+, Android SDK 35 and Gradle 8.14.8:

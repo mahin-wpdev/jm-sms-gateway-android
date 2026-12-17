@@ -2,7 +2,7 @@
 
 Base URL: https://160.236.59.73/api/sms-gateway/v1/
 
-All requests require a unique per-device Bearer token and HTTPS. The Android client pins the VPS certificate fingerprint.
+All requests require a unique per-device Bearer token and HTTPS. The Android client validates the system certificate chain and pins one or more SHA-256 Subject Public Key Info (SPKI) hashes; the previous leaf fingerprint is temporarily accepted during migration.
 
 ## GET handshake
 Path: /handshake?device_id=01
@@ -30,4 +30,4 @@ Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android
 ## Security
 - Device tokens are hashed at rest.
 - No PHPNuxBill admin credentials are embedded in the APK.
-- API requires HTTPS; app pins the certificate SHA-256 fingerprint.
+- API requires HTTPS; app pins one or more certificate SPKI SHA-256 hashes and retains the previous leaf pin during migration.

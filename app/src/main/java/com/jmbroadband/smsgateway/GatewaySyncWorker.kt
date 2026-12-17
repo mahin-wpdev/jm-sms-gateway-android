@@ -44,17 +44,17 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
   }
  }
  private fun pinnedFactory():SSLSocketFactory{
-  val expected="56118D6E76DB26C0CE4BEAFC8B946368169C950FD5686A9319432AE249215638"
   val factory=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply{init(null as KeyStore?)}
   val systemTrust=factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull() ?: error("System trust manager unavailable")
+  val pins=CertificatePins.configuredPins()
+  if(pins.isEmpty()) error("No TLS SPKI pins configured")
   val trust=object:X509TrustManager{
    override fun getAcceptedIssuers():Array<X509Certificate> = systemTrust.acceptedIssuers
    override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String){throw CertificateException("Client certificate not expected")}
    override fun checkServerTrusted(chain:Array<X509Certificate>,authType:String){
     systemTrust.checkServerTrusted(chain,authType)
     val cert=chain.firstOrNull()?:throw CertificateException("Missing server certificate")
-    val actual=MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(""){"%02X".format(it)}
-    if(actual!=expected)throw CertificateException("VPS certificate pin mismatch")
+    if(!CertificatePins.matches(cert,pins))throw CertificateException("VPS SPKI pin mismatch")
    }
   }
   return SSLContext.getInstance("TLS").apply{init(null,arrayOf(trust),SecureRandom())}.socketFactory
