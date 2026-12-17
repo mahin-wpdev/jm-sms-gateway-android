@@ -22,8 +22,46 @@ class GatewayStore(c:Context):SQLiteOpenHelper(c,"jm_sms_gateway.db",null,5) {
  @Synchronized fun pendingIncoming():List<IncomingSms> = incomingQuery("WHERE uploaded=0 ORDER BY id LIMIT 50")
  @Synchronized fun incomingPage(page:Int,size:Int):List<IncomingSms> = incomingQuery("ORDER BY received_at DESC LIMIT $size OFFSET ${(page-1)*size}")
  private fun incomingQuery(suffix:String):List<IncomingSms>{val out=mutableListOf<IncomingSms>();readableDatabase.rawQuery("SELECT id,sender,body,received_at FROM incoming $suffix",null).use{c->while(c.moveToNext())out+=IncomingSms(c.getLong(0),c.getString(1),c.getString(2),c.getLong(3))};return out}
+ @Synchronized fun incomingFilteredPage(page:Int,size:Int,query:String,dateStart:Long?,dateEnd:Long?):List<IncomingSms>{
+  val where=mutableListOf<String>();val args=mutableListOf<String>()
+  if(query.isNotBlank()){where+="sender LIKE ?";args+="%$query%"}
+  if(dateStart!=null){where+="received_at>=?";args+=dateStart.toString()}
+  if(dateEnd!=null){where+="received_at<?";args+=dateEnd.toString()}
+  val clause=if(where.isEmpty())"" else "WHERE "+where.joinToString(" AND ")
+  args+=size.toString();args+=((page-1)*size).toString()
+  val out=mutableListOf<IncomingSms>()
+  readableDatabase.rawQuery("SELECT id,sender,body,received_at FROM incoming $clause ORDER BY received_at DESC LIMIT ? OFFSET ?",args.toTypedArray()).use{c->while(c.moveToNext())out+=IncomingSms(c.getLong(0),c.getString(1),c.getString(2),c.getLong(3))}
+  return out
+ }
+ @Synchronized fun incomingFilteredCount(query:String,dateStart:Long?,dateEnd:Long?):Int{
+  val where=mutableListOf<String>();val args=mutableListOf<String>()
+  if(query.isNotBlank()){where+="sender LIKE ?";args+="%$query%"}
+  if(dateStart!=null){where+="received_at>=?";args+=dateStart.toString()}
+  if(dateEnd!=null){where+="received_at<?";args+=dateEnd.toString()}
+  val clause=if(where.isEmpty())"" else "WHERE "+where.joinToString(" AND ")
+  return readableDatabase.rawQuery("SELECT COUNT(*) FROM incoming $clause",args.toTypedArray()).use{if(it.moveToFirst())it.getInt(0) else 0}
+ }
  @Synchronized fun incomingCount():Int=count("SELECT COUNT(*) FROM incoming")
  @Synchronized fun outgoingPage(page:Int,size:Int):List<OutgoingSummary>{val out=mutableListOf<OutgoingSummary>();readableDatabase.rawQuery("SELECT id,phone,body,status,created_at FROM outgoing ORDER BY created_at DESC LIMIT $size OFFSET ${(page-1)*size}",null).use{c->while(c.moveToNext())out+=OutgoingSummary(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4))};return out}
+ @Synchronized fun outgoingFilteredPage(page:Int,size:Int,query:String,dateStart:Long?,dateEnd:Long?):List<OutgoingSummary>{
+  val where=mutableListOf<String>();val args=mutableListOf<String>()
+  if(query.isNotBlank()){where+="(phone LIKE ? OR status LIKE ?)";args+="%$query%";args+="%$query%"}
+  if(dateStart!=null){where+="created_at>=?";args+=dateStart.toString()}
+  if(dateEnd!=null){where+="created_at<?";args+=dateEnd.toString()}
+  val clause=if(where.isEmpty())"" else "WHERE "+where.joinToString(" AND ")
+  args+=size.toString();args+=((page-1)*size).toString()
+  val out=mutableListOf<OutgoingSummary>()
+  readableDatabase.rawQuery("SELECT id,phone,body,status,created_at FROM outgoing $clause ORDER BY created_at DESC LIMIT ? OFFSET ?",args.toTypedArray()).use{c->while(c.moveToNext())out+=OutgoingSummary(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4))}
+  return out
+ }
+ @Synchronized fun outgoingFilteredCount(query:String,dateStart:Long?,dateEnd:Long?):Int{
+  val where=mutableListOf<String>();val args=mutableListOf<String>()
+  if(query.isNotBlank()){where+="(phone LIKE ? OR status LIKE ?)";args+="%$query%";args+="%$query%"}
+  if(dateStart!=null){where+="created_at>=?";args+=dateStart.toString()}
+  if(dateEnd!=null){where+="created_at<?";args+=dateEnd.toString()}
+  val clause=if(where.isEmpty())"" else "WHERE "+where.joinToString(" AND ")
+  return readableDatabase.rawQuery("SELECT COUNT(*) FROM outgoing $clause",args.toTypedArray()).use{if(it.moveToFirst())it.getInt(0) else 0}
+ }
  @Synchronized fun outgoingCount():Int=count("SELECT COUNT(*) FROM outgoing")
  private fun count(sql:String):Int=readableDatabase.rawQuery(sql,null).use{if(it.moveToFirst())it.getInt(0) else 0}
  @Synchronized fun markUploaded(ids:List<Long>){if(ids.isNotEmpty())writableDatabase.execSQL("UPDATE incoming SET uploaded=1 WHERE id IN ("+ids.joinToString(",")+")")}

@@ -23,6 +23,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  private val cfg=GatewayConfig(c);private val db=GatewayStore(c)
  override fun doWork():Result = synchronized(SYNC_LOCK) { runSync() }
  private fun runSync():Result {
+  cfg.lastSyncAttempt=System.currentTimeMillis()
   return try{
    if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank())return Result.success()
    Log.i("JMGateway","handshake starting")
@@ -36,8 +37,9 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    cfg.lastHeartbeat=hs.optString("server_time",java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date()))
    Log.i("JMGateway","handshake ok interval=$interval pending="+hs.optInt("pending_outgoing"))
    uploadIncoming();fetchAndSend();uploadFinalStatuses()
+   cfg.lastError=""
    Result.success()
-  }catch(e:Exception){Log.e("JMGateway","sync failed: "+e.javaClass.simpleName);Result.retry()}
+  }catch(e:Exception){cfg.lastError="Sync failed: "+e.javaClass.simpleName;Log.e("JMGateway","sync failed: "+e.javaClass.simpleName);Result.retry()}
   finally{
    try{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)}
    finally{db.close()}

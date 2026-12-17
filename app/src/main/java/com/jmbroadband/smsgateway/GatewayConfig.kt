@@ -95,6 +95,14 @@ class GatewayConfig(context: Context) {
     private fun normalizeSender(value: String): String =
         value.trim().lowercase().filter { it.isLetterOrDigit() || it == '+' }
 
+    var lastSyncAttempt: Long
+        get() = p.getLong("last_sync_attempt", 0L)
+        set(value) { p.edit().putLong("last_sync_attempt", value).apply() }
+
+    var lastError: String
+        get() = p.getString("last_error", "") ?: ""
+        set(value) { p.edit().putString("last_error", value.take(240)).apply() }
+
     companion object {
         const val DEFAULT_SENDERS = "bKash, NAGAD, ROCKET"
     }

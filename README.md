@@ -3,12 +3,12 @@
 Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Bridge / Softmax project.
 
 ## Android app
-- Dashboard, Messages and Settings bottom navigation with icons.
+- Dashboard, Messages and Settings bottom navigation with icons. Dashboard shows the last sync attempt, last safe error summary and current offline/online state.
 - Messages menu separates Incoming and Outgoing SMS.
-- Both message sections use 10-record pages with Previous / Next controls.
-- SIM management is inside Settings; select the active subscription used for outgoing SMS.
-- Dark and Light themes; saved preference, Dark default.
-- PHPNuxBill API URL, device token and device ID configured in Settings.
+- Both message sections use 10-record pages with Previous / Next controls, phone/status search and a selected-day filter.
+- SIM management is inside Settings; select the active subscription used for outgoing SMS. Subscription IDs are shown only in Diagnostics.
+- Dark and Light themes; saved preference, DayNight-compatible base theme, Dark default. Settings drafts survive tab switches and activity resume.
+- PHPNuxBill API URL, device token and device ID configured in Settings with HTTPS/token/device-ID validation; no server IP is prefilled.
 - Only incoming SMS from the configurable sender allowlist are saved locally and uploaded. Defaults: bKash, NAGAD and ROCKET; PHPNuxBill may add server-configured senders through the optional allowed_senders handshake field. Other senders are discarded before local persistence.
 - Recognized bKash Personal, bKash Merchant and Nagad messages are processed through PHPNuxBill Auto-Recharge functions inside the API; no HTTP webhook is called. Unknown messages are kept in history, and Rocket remains history-only until its SMS format is verified.
 - Outgoing PHPNuxBill queue fetched and sent through the selected SIM.
