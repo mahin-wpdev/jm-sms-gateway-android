@@ -14,7 +14,15 @@ Path: /incoming
 
 Request JSON contains device_id and messages array with local_id, from, message, received_at.
 Response: {"success":true,"accepted_local_ids":[123]}.
-The server deduplicates by device/local ID/received timestamp and stores each message directly in tbl_sms_gateway_inbox. It invokes the PHPNuxBill Auto-Recharge processing functions internally for recognized bKash Personal, bKash Merchant and Nagad payment SMS; no HTTP webhook is called. Unknown and unsupported messages are kept in SMS history. Rocket remains history-only pending format verification.
+The server deduplicates by device/local ID/received timestamp and stores each message directly in tbl_sms_gateway_inbox. For the confirmed bKash Personal sender ID `bKash`, the exact Send Money SMS format below is parsed. When `Ref` resolves to one approved customer assigned to an active reseller, the amount is atomically debited from that reseller's available wallet and credited to that customer's wallet only; it does not activate or renew a package. The provider TrxID is reserved uniquely before the wallet transaction. The server also records the inbox outcome, receipt and wallet audit/ledger entries in the same financial transaction. Other provider flows (bKash Merchant, Nagad and Rocket) are unchanged by this Send Money feature; unsupported formats remain unverified/history-only as applicable. No HTTP webhook is called.
+
+Confirmed bKash Personal sample (the `Ref` value is the exact customer username):
+
+```text
+You have received Tk 500.00 from 01628502000. Ref babu. Fee Tk 0.00. Balance Tk 846.59. TrxID DLD9S0QGG3 at 13/12/2026 17:22
+```
+
+The PHP server accepts the exact originating sender `bKash` by default. If a provider uses a different sender ID, configure it through `AUTORECHARGE_BKASH_PERSONAL_SENDER` or `sms_gateway_bkash_personal_senders`; the Android allowlist and server-side payment sender match are separate checks.
 
 ## GET outbox
 Path: /outbox?device_id=01&limit=20
