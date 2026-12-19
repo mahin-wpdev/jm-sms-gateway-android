@@ -289,6 +289,8 @@ class MainActivity : AppCompatActivity() {
         }
         overview.addView(stats)
 
+        permissionSetupCard(content)
+
         val status = card(content)
         title(status, "Network & sync")
         val online = hasValidatedNetwork()
@@ -451,6 +453,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun settings() {
+        permissionSetupCard(content)
+
         val sim = card(content)
         title(sim, "▣  SIM Management")
         if (carriers.isEmpty()) sim.addView(label("No active SIM detected. Grant Phone permission and check SIM cards.", 12f, muted))
@@ -629,15 +633,113 @@ class MainActivity : AppCompatActivity() {
         value
     }
 
+    private fun requiredRuntimePermissions(): List<String> = listOf(
+        Manifest.permission.RECEIVE_SMS,
+        Manifest.permission.SEND_SMS,
+        Manifest.permission.READ_PHONE_STATE
+    )
+
+    private fun allRuntimePermissions(): List<String> = requiredRuntimePermissions() +
+        if (android.os.Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+
+    private fun permissionGranted(permission: String): Boolean =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Explain why access is needed before Android displays its permission prompt. */
     private fun askPermissions() {
-        val permissions = mutableListOf(
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_PHONE_STATE
-        )
-        if (android.os.Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.POST_NOTIFICATIONS
-        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val missing = allRuntimePermissions().filterNot(::permissionGranted)
+        if (missing.isEmpty()) return
+        val setupState = getSharedPreferences("gateway_setup_state", MODE_PRIVATE)
+        if (setupState.getBoolean("permission_intro_shown", false)) return
+        setupState.edit().putBoolean("permission_intro_shown", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Set up JM SMS Gateway")
+            .setMessage(
+                "Allow SMS receive and send so this phone can receive incoming SMS and send queued messages. " +
+                    "Phone permission is used only to detect your SIM cards and select the outgoing SIM. " +
+                    (if (android.os.Build.VERSION.SDK_INT >= 33) "Notifications let you see gateway status. " else "") +
+                    "Android will ask you to approve each permission."
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Continue") { _, _ -> requestMissingPermissions() }
+            .show()
+    }
+
+    private fun requestMissingPermissions() {
+        val missing = allRuntimePermissions().filterNot(::permissionGranted)
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 10)
+    }
+
+    private fun permissionSetupCard(parent: LinearLayout) {
+        val setup = card(parent)
+        title(setup, "Android permission setup")
+        setup.addView(label(
+            "Required for SMS sending, incoming SMS forwarding and SIM selection. Permissions are requested by Android; you stay in control.",
+            11f, muted
+        ))
+
+        fun permissionRow(title: String, permission: String, required: Boolean) {
+            val granted = permissionGranted(permission)
+            setup.addView(label(
+                title + "  •  " + if (granted) "Granted" else if (required) "Required" else "Optional",
+                13f,
+                if (granted) green else if (required) red else muted,
+                true
+            ))
+        }
+
+        permissionRow("Receive SMS", Manifest.permission.RECEIVE_SMS, true)
+        permissionRow("Send SMS", Manifest.permission.SEND_SMS, true)
+        permissionRow("Phone / SIM information", Manifest.permission.READ_PHONE_STATE, true)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            permissionRow("Notifications", Manifest.permission.POST_NOTIFICATIONS, false)
+        } else {
+            setup.addView(label("Notifications  •  Android 13+ permission not needed on this phone", 11f, muted))
+        }
+
+        val missingRequired = requiredRuntimePermissions().any { !permissionGranted(it) }
+        val missingOptional = android.os.Build.VERSION.SDK_INT >= 33 && !permissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        if (missingRequired || missingOptional) {
+            button(setup, "Grant Android permissions", true) { requestMissingPermissions() }
+        } else {
+            setup.addView(label("All required Android permissions are granted.", 12f, green, true))
+        }
+        button(setup, "Open Android app permission settings") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+        }
+        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) {
+            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        } else true
+        setup.addView(label(
+            "Background battery access  •  " + if (batteryExempt) "Unrestricted" else "Not exempt (recommended for reliable background sync)",
+            12f, if (batteryExempt) green else muted
+        ))
+        button(setup, "Allow background operation") {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + packageName)))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+            }
+        }
+        setup.addView(label(
+            "Xiaomi/MIUI: also enable Autostart and set Battery saver to No restrictions in system settings. These are manual system controls, not Android runtime permissions.",
+            11f, muted
+        ))
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 10) return
+        loadSims()
+        val deniedRequired = requiredRuntimePermissions().filterNot(::permissionGranted)
+        val message = if (deniedRequired.isEmpty()) {
+            "Required permissions granted"
+        } else {
+            "Some required permissions are still denied. Use Android app permission settings to allow them."
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        render()
     }
 
     private fun loadSims() {
