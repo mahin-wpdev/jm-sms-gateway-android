@@ -31,6 +31,19 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 class MainActivity : AppCompatActivity() {
     private lateinit var cfg: GatewayConfig
@@ -197,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         val heading = when (page) {
             "Home" -> "⌂  Dashboard"
             "Messages" -> "✉  Messages"
+            "Manual" -> "৳  Manual Recharge"
             else -> "⚙  Settings"
         }
         top.addView(label(heading, 24f, fg, true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -236,6 +250,7 @@ class MainActivity : AppCompatActivity() {
         when (page) {
             "Home" -> home()
             "Messages" -> messages()
+            "Manual" -> manualPayment()
             else -> settings()
         }
 
@@ -328,6 +343,165 @@ class MainActivity : AppCompatActivity() {
             messageTab = "Incoming"
             render()
             loadData()
+        }
+        val manual = card(content)
+        title(manual, "Manual payment / recharge")
+        manual.addView(label("Paste the complete bKash / Nagad payment SMS and submit for verification.", 12f, muted))
+        button(manual, "৳  Manual Recharge", true) {
+            page = "Manual"
+            render()
+        }
+    }
+
+    private fun manualPayment() {
+        val paymentCard = card(content)
+        title(paymentCard, "Manual SMS verification")
+        paymentCard.addView(label("Select the payment gateway, paste the complete SMS exactly as received, then submit. Customer Reference and TrxID must be visible.", 12f, muted))
+        gap(paymentCard, 8)
+
+        val methods = listOf(
+            "bKash Personal" to "bkash_personal",
+            "bKash Merchant" to "bkash_merchant",
+            "Nagad" to "nagad"
+        )
+        val provider = Spinner(this)
+        provider.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, methods.map { it.first })
+        paymentCard.addView(provider, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6); bottomMargin = dp(8) })
+
+        paymentCard.addView(label("SMS content", 12f, muted, true))
+        val smsContent = EditText(this).apply {
+            hint = "Paste complete payment SMS here..."
+            textSize = 14f
+            setTextColor(fg)
+            setHintTextColor(muted)
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 5
+            maxLines = 9
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = shape(bg, 10)
+        }
+        paymentCard.addView(smsContent, LinearLayout.LayoutParams(-1, dp(150)).apply { topMargin = dp(5); bottomMargin = dp(8) })
+
+        val submit = Button(this).apply {
+            text = "Submit & Verify Payment"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = shape(accent, 12)
+        }
+        paymentCard.addView(submit, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(5) })
+        submit.setOnClickListener {
+            val message = smsContent.text.toString().trim()
+            if (cfg.baseUrl.isBlank() || cfg.token.isBlank() || cfg.deviceId.isBlank()) {
+                Toast.makeText(this, "আগে Settings থেকে API connection configure করুন।", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if (message.isBlank()) {
+                smsContent.error = "সম্পূর্ণ SMS পেস্ট করুন"
+                return@setOnClickListener
+            }
+            if (message.length > 2048) {
+                smsContent.error = "SMS সর্বোচ্চ 2 KB হতে পারবে"
+                return@setOnClickListener
+            }
+            val method = methods[provider.selectedItemPosition].second
+            submit.isEnabled = false
+            submit.text = "Verifying..."
+            io.execute {
+                try {
+                    val result = sendManualPayment(method, message)
+                    runOnUiThread {
+                        submit.isEnabled = true
+                        submit.text = "Submit & Verify Payment"
+                        val outcome = result.optString("outcome", "unknown")
+                        val amount = result.optDouble("amount", 0.0)
+                        val reference = result.optString("reference", "")
+                        val trxid = result.optString("transaction_id", "")
+                        val packageRenewed = result.optBoolean("customer_renewed", false)
+                        val renewalInvoice = result.optString("renewal_invoice", "")
+                        val renewalMessage = if (packageRenewed) "প্যাকেজ রিনিউ হয়েছে। Invoice: $renewalInvoice" else "টাকা Customer Wallet-এ যোগ হয়েছে। এই মুহূর্তে package renew হয়নি—active package বা পর্যাপ্ত wallet balance না থাকলে Auto Renewal পরে হবে।"
+                        val detail = when (outcome) {
+                            "credited" -> "পেমেন্ট যাচাই হয়েছে।\nReference: $reference\nAmount: Tk ${String.format(Locale.US, "%.2f", amount)}\nTrxID: $trxid\n$renewalMessage"
+                            "duplicate" -> "এই TrxID আগে ব্যবহার হয়েছে। দ্বিতীয়বার কোনো টাকা যোগ করা হয়নি।\nTrxID: $trxid"
+                            "unverified" -> "SMS গ্রহণ করা হয়েছে, কিন্তু Reference/Customer যাচাই হয়নি। কোনো টাকা যোগ করা হয়নি। Admin panel-এ পরীক্ষা করুন।"
+                            "review", "failed" -> "পেমেন্টটি review প্রয়োজন। নিরাপত্তার জন্য আবার credit করা হয়নি। Admin panel-এর payment log পরীক্ষা করুন।\nTrxID: $trxid"
+                            else -> "পেমেন্টের অবস্থা: $outcome"
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle(if (outcome == "credited") "Payment verified" else "Payment result")
+                            .setMessage(detail)
+                            .setPositiveButton("OK", null)
+                            .show()
+                        requestSync()
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        submit.isEnabled = true
+                        submit.text = "Submit & Verify Payment"
+                        AlertDialog.Builder(this)
+                            .setTitle("Submission failed")
+                            .setMessage(error.message ?: "Server connection failed. Try again.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+        }
+        button(paymentCard, "Back to Dashboard") {
+            page = "Home"
+            render()
+        }
+        val note = card(content)
+        title(note, "Important")
+        note.addView(label("শুধু আসল provider SMS হুবহু পেস্ট করবেন। Reference, Amount বা TrxID না মিললে wallet credit হবে না। একই TrxID দ্বিতীয়বার গ্রহণ করা হবে না।", 12f, muted))
+    }
+
+    private fun manualPinnedFactory(): javax.net.ssl.SSLSocketFactory {
+        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
+        val systemTrust = factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull() ?: error("System trust manager unavailable")
+        val pins = CertificatePins.configuredPins()
+        if (pins.isEmpty()) error("No TLS SPKI pins configured")
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers(): Array<X509Certificate> = systemTrust.acceptedIssuers
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) { throw CertificateException("Client certificate not expected") }
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                systemTrust.checkServerTrusted(chain, authType)
+                val cert = chain.firstOrNull() ?: throw CertificateException("Missing server certificate")
+                if (!CertificatePins.matches(cert, pins)) throw CertificateException("VPS SPKI pin mismatch")
+            }
+        }
+        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), SecureRandom()) }.socketFactory
+    }
+
+    private fun sendManualPayment(method: String, message: String): JSONObject {
+        val url = URL(cfg.baseUrl.trimEnd('/') + "/manual-payment")
+        val connection = url.openConnection() as HttpURLConnection
+        if (connection is HttpsURLConnection) {
+            connection.sslSocketFactory = manualPinnedFactory()
+            val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
+            connection.hostnameVerifier = HostnameVerifier { host, session -> verifier.verify(host, session) }
+        }
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 20000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer ${cfg.token}")
+            connection.setRequestProperty("X-Installation-ID", cfg.installationId)
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("device_id", cfg.deviceId).put("payment_method", method).put("message", message)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val response = JSONObject(responseText)
+            if (code !in 200..299) throw IOException(response.optString("error", "HTTP $code"))
+            if (!response.optBoolean("success")) throw IOException(response.optString("error", "Payment verification failed"))
+            return response
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -440,12 +614,15 @@ class MainActivity : AppCompatActivity() {
         val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
         AlertDialog.Builder(this)
             .setTitle("Incoming SMS actions")
-            .setItems(arrayOf("Copy message", "View details")) { _, which ->
+            .setItems(arrayOf("Sync gateway now", "Copy message", "Copy sender", "Share message", "View details")) { _, which ->
                 when (which) {
-                    0 -> copyMessageText(message.body)
-                    1 -> AlertDialog.Builder(this)
+                    0 -> syncMessageAction("Incoming", message.id.toString())
+                    1 -> copyMessageText(message.body)
+                    2 -> copyMessageText(message.sender)
+                    3 -> shareMessage(message.body)
+                    4 -> AlertDialog.Builder(this)
                         .setTitle("Incoming SMS details")
-                        .setMessage("Sender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
+                        .setMessage("Local ID: ${message.id}\nSender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
                         .setPositiveButton("Close", null)
                         .show()
                 }
@@ -456,24 +633,43 @@ class MainActivity : AppCompatActivity() {
     private fun showOutgoingActions(message: OutgoingSummary) {
         val canRetry = message.status == "failed" &&
             GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
-        val actions = mutableListOf("Copy message", "Copy phone number", "View details")
+        val actions = mutableListOf("Sync gateway now", "Copy message", "Copy phone number", "Share message", "View details")
         if (canRetry) actions += "Retry after checking SIM balance"
         val date = DateFormat.getDateTimeInstance().format(Date(message.createdAt))
         AlertDialog.Builder(this)
             .setTitle("Outgoing SMS actions")
             .setItems(actions.toTypedArray()) { _, which ->
                 when (actions[which]) {
+                    "Sync gateway now" -> syncMessageAction("Outgoing", message.id)
                     "Copy message" -> copyMessageText(message.body)
                     "Copy phone number" -> copyMessageText(message.phone)
+                    "Share message" -> shareMessage("To: ${message.phone}\n${message.body}")
                     "View details" -> AlertDialog.Builder(this)
                         .setTitle("Outgoing SMS details")
-                        .setMessage("Phone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
+                        .setMessage("Message ID: ${message.id}\nPhone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
                         .setPositiveButton("Close", null)
                         .show()
                     "Retry after checking SIM balance" -> confirmManualRetry(message)
                 }
             }
             .show()
+    }
+
+    private fun syncMessageAction(direction: String, messageId: String) {
+        requestSync()
+        Toast.makeText(
+            this,
+            "$direction message $messageId: gateway sync queued (pending messages and statuses will sync)",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun shareMessage(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Share SMS message"))
     }
 
     private fun confirmManualRetry(message: OutgoingSummary) {
