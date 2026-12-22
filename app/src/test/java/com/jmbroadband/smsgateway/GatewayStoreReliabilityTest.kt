@@ -96,10 +96,9 @@ class GatewayStoreReliabilityTest {
             store.markStatusReported("sms-1")
             if (attempt < 2) {
                 assertEquals(0, store.requeueConfirmedFailures())
-                Thread.sleep(65_000L)
-                assertEquals(1, store.requeueConfirmedFailures())
+                assertEquals(1, store.requeueConfirmedFailures(Long.MAX_VALUE))
             } else {
-                assertEquals(0, store.requeueConfirmedFailures())
+                assertEquals(0, store.requeueConfirmedFailures(Long.MAX_VALUE))
                 assertEquals("failed", store.getOutgoingStatus("sms-1"))
             }
         }
