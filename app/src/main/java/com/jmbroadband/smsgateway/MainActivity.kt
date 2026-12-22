@@ -154,6 +154,21 @@ class MainActivity : AppCompatActivity() {
         parent.addView(label(text, 17f, fg, true))
     }
 
+    private fun emptyState(parent: LinearLayout, heading: String, description: String) {
+        val state = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(24), dp(12), dp(24))
+        }
+        state.addView(label("○", 30f, muted, true).apply { gravity = Gravity.CENTER })
+        state.addView(label(heading, 14f, fg, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        state.addView(label(description, 11f, muted).apply { gravity = Gravity.CENTER })
+        parent.addView(state, LinearLayout.LayoutParams(-1, -2))
+    }
+
     private fun loadData(renderAfter: Boolean = true) {
         val generation = refreshGeneration.incrementAndGet()
         val currentInPage = inPage
@@ -688,12 +703,29 @@ class MainActivity : AppCompatActivity() {
             outPage = 1
             loadData()
         }
+        if (appliedSearch.isNotBlank() || filterDateStart != null) button(filters, "Reset all filters") {
+            searchDraft = ""
+            appliedSearch = ""
+            filterDateStart = null
+            filterDateEnd = null
+            inPage = 1
+            outPage = 1
+            loadData()
+        }
 
         val listCard = card(content)
         if (messageTab == "Incoming") {
             title(listCard, "Incoming SMS")
             listCard.addView(label(incomingTotal.toString() + " messages match", 11f, muted))
-            if (incomingRows.isEmpty()) listCard.addView(label("No incoming messages match this filter.", 13f, muted))
+            if (incomingRows.isEmpty()) {
+                val fresh = incomingTotal == 0 && appliedSearch.isBlank() && filterDateStart == null
+                emptyState(
+                    listCard,
+                    if (fresh) "No incoming SMS yet" else "No matching messages",
+                    if (fresh) "Incoming messages received by this SIM will appear here."
+                    else "Try a different phone number, status or date range, or reset the filters."
+                )
+            }
             incomingRows.forEach { message ->
                 gap(listCard, 9)
                 val header = LinearLayout(this).apply {
@@ -724,7 +756,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             title(listCard, "Outgoing SMS")
             listCard.addView(label(outgoingTotal.toString() + " messages match", 11f, muted))
-            if (outgoingRows.isEmpty()) listCard.addView(label("No outgoing messages match this filter.", 13f, muted))
+            if (outgoingRows.isEmpty()) {
+                val fresh = outgoingTotal == 0 && appliedSearch.isBlank() && filterDateStart == null
+                emptyState(
+                    listCard,
+                    if (fresh) "No outgoing SMS yet" else "No matching messages",
+                    if (fresh) "Messages queued for sending will appear here with delivery status."
+                    else "Try a different phone number, status or date range, or reset the filters."
+                )
+            }
             outgoingRows.forEach { message ->
                 gap(listCard, 9)
                 val header = LinearLayout(this).apply {
