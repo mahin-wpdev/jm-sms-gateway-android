@@ -418,9 +418,11 @@ class MainActivity : AppCompatActivity() {
                         val amount = result.optDouble("amount", 0.0)
                         val reference = result.optString("reference", "")
                         val trxid = result.optString("transaction_id", "")
-                        val renewed = result.optInt("renewed", 0)
+                        val packageRenewed = result.optBoolean("customer_renewed", false)
+                        val renewalInvoice = result.optString("renewal_invoice", "")
+                        val renewalMessage = if (packageRenewed) "প্যাকেজ রিনিউ হয়েছে। Invoice: $renewalInvoice" else "টাকা Customer Wallet-এ যোগ হয়েছে। এই মুহূর্তে package renew হয়নি—active package বা পর্যাপ্ত wallet balance না থাকলে Auto Renewal পরে হবে।"
                         val detail = when (outcome) {
-                            "credited" -> "পেমেন্ট যাচাই হয়েছে।\nReference: $reference\nAmount: Tk ${String.format(Locale.US, "%.2f", amount)}\nTrxID: $trxid\nএই Submit-এ Auto Renewal চালিয়ে $renewed টি package renew হয়েছে।"
+                            "credited" -> "পেমেন্ট যাচাই হয়েছে।\nReference: $reference\nAmount: Tk ${String.format(Locale.US, "%.2f", amount)}\nTrxID: $trxid\n$renewalMessage"
                             "duplicate" -> "এই TrxID আগে ব্যবহার হয়েছে। দ্বিতীয়বার কোনো টাকা যোগ করা হয়নি।\nTrxID: $trxid"
                             "unverified" -> "SMS গ্রহণ করা হয়েছে, কিন্তু Reference/Customer যাচাই হয়নি। কোনো টাকা যোগ করা হয়নি। Admin panel-এ পরীক্ষা করুন।"
                             "review", "failed" -> "পেমেন্টটি review প্রয়োজন। নিরাপত্তার জন্য আবার credit করা হয়নি। Admin panel-এর payment log পরীক্ষা করুন।\nTrxID: $trxid"
