@@ -244,7 +244,7 @@ class MainActivity : AppCompatActivity() {
             page == "Home" -> "Dashboard"
             page == "Messages" -> "Messages"
             page == "Manual" -> "Manual recharge"
-            settingsCategory != null -> settingsCategory!!
+            settingsCategory != null -> settingsCategoryTitle(settingsCategory!!)
             else -> "Settings"
         }
         header.addView(label(heading, 27f, fg, true).apply { setPadding(0, dp(14), 0, dp(2)) })
@@ -252,7 +252,15 @@ class MainActivity : AppCompatActivity() {
             page == "Home" -> "Your gateway at a glance"
             page == "Messages" -> "Incoming and outgoing activity"
             page == "Manual" -> "Verify a customer payment"
-            settingsCategory != null -> "Configure " + settingsCategory!!.lowercase(Locale.getDefault())
+            settingsCategory != null -> when (settingsCategory) {
+                "DEVICE" -> "Manage permissions, SIM selection and appearance"
+                "PRIVACY" -> "Control which incoming senders are accepted"
+                "CONNECTION" -> "Secure PHPNuxBill API credentials"
+                "DIAGNOSTICS" -> "Review device and SIM information"
+                "RELIABILITY" -> "Keep background sync reliable"
+                "MAINTENANCE" -> "Updates and app information"
+                else -> "Configure gateway settings"
+            }
             else -> "Manage your gateway device"
         }, 12f, muted))
         root.addView(header)
@@ -1078,6 +1086,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun settingsCategoryTitle(key: String): String = when (key) {
+        "DEVICE" -> "Device & SIM"
+        "PRIVACY" -> "Privacy"
+        "CONNECTION" -> "Server connection"
+        "DIAGNOSTICS" -> "Diagnostics"
+        "RELIABILITY" -> "Reliability"
+        "MAINTENANCE" -> "Maintenance"
+        else -> "Settings"
+    }
+
     private fun settingsCategoryCard(titleText: String, description: String, key: String) {
         val item = card(content)
         val row = LinearLayout(this).apply {
@@ -1342,6 +1360,16 @@ class MainActivity : AppCompatActivity() {
         }
         subIds = info.map { it.subscriptionId }
         carriers = info.map { it.carrierName?.toString()?.takeIf(String::isNotBlank) ?: "Mobile network" }
+    }
+
+    @Deprecated("Use system back navigation")
+    override fun onBackPressed() {
+        if (page == "Settings" && settingsCategory != null) {
+            settingsCategory = null
+            render()
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun onResume() {
