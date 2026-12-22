@@ -85,6 +85,33 @@ class GatewayStoreReliabilityTest {
         assertEquals("failed", store.getOutgoingStatus("sms-1"))
     }
 
+    @Test fun confirmedFailureWaitsForBackoffAndStopsAfterThreeAttempts() {
+        queued()
+        repeat(3) { attempt ->
+            assertTrue(store.beginSending("sms-1"))
+            store.prepareParts("sms-1", 1)
+            store.markPendingIntentRegistered("sms-1")
+            store.markSubmitted("sms-1")
+            store.recordPart("sms-1", 0, false)
+            store.markStatusReported("sms-1")
+            if (attempt < 2) {
+                assertEquals(0, store.requeueConfirmedFailures())
+                assertEquals(1, store.requeueConfirmedFailures(Long.MAX_VALUE))
+            } else {
+                assertEquals(0, store.requeueConfirmedFailures(Long.MAX_VALUE))
+                assertEquals("failed", store.getOutgoingStatus("sms-1"))
+            }
+        }
+        assertTrue(store.isManuallyRetryable("sms-1"))
+        assertTrue(store.manuallyRetryFailed("sms-1"))
+        assertEquals("failed", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.isManuallyRetryable("sms-1"))
+        assertEquals(listOf("sms-1" to "failed"), store.pendingStatuses())
+        store.markStatusReported("sms-1")
+        assertEquals(1, store.requeueConfirmedFailures())
+        assertEquals("queued", store.getOutgoingStatus("sms-1"))
+    }
+
     @Test fun pendingIntentRequestCodesAreStableAndStored() {
         queued()
         assertTrue(store.beginSending("sms-1"))
@@ -145,6 +172,6 @@ class GatewayStoreReliabilityTest {
         upgraded.rawQuery("SELECT request_code FROM outgoing_parts LIMIT 0", null).use { cursor ->
             assertEquals(1, cursor.columnCount)
         }
-        assertEquals(7, upgraded.version)
+        assertEquals(8, upgraded.version)
     }
 }
