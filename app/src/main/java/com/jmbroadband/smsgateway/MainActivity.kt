@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var page = "Home"
+    private var settingsCategory: String? = null
     private var messageTab = "Incoming"
     private var inPage = 1
     private var outPage = 1
@@ -233,17 +234,25 @@ class MainActivity : AppCompatActivity() {
         }
         brand.addView(connectionPill)
         header.addView(brand)
-        val heading = when (page) {
-            "Home" -> "Dashboard"
-            "Messages" -> "Messages"
-            "Manual" -> "Manual recharge"
+        if (page == "Settings" && settingsCategory != null) {
+            button(header, "←  All settings") {
+                settingsCategory = null
+                render()
+            }
+        }
+        val heading = when {
+            page == "Home" -> "Dashboard"
+            page == "Messages" -> "Messages"
+            page == "Manual" -> "Manual recharge"
+            settingsCategory != null -> settingsCategory!!
             else -> "Settings"
         }
         header.addView(label(heading, 27f, fg, true).apply { setPadding(0, dp(14), 0, dp(2)) })
-        header.addView(label(when (page) {
-            "Home" -> "Your gateway at a glance"
-            "Messages" -> "Incoming and outgoing activity"
-            "Manual" -> "Verify a customer payment"
+        header.addView(label(when {
+            page == "Home" -> "Your gateway at a glance"
+            page == "Messages" -> "Incoming and outgoing activity"
+            page == "Manual" -> "Verify a customer payment"
+            settingsCategory != null -> "Configure " + settingsCategory!!.lowercase(Locale.getDefault())
             else -> "Manage your gateway device"
         }, 12f, muted))
         root.addView(header)
@@ -271,7 +280,7 @@ class MainActivity : AppCompatActivity() {
         }
         listOf("Home" to "⌂", "Messages" to "▤", "Manual" to "৳", "Settings" to "⚙").forEach { item ->
             val name = item.first
-            val selected = page == name
+            val selected = if (name == "Settings") page == "Settings" else page == name
             val itemView = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -280,6 +289,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (page != name) {
                         page = name
+                        if (name != "Settings") settingsCategory = null
                         render()
                         loadData()
                     }
@@ -894,9 +904,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun settings() {
-        permissionSetupCard(content)
-
-        settingsSection("DEVICE")
+        if (settingsCategory == null) {
+            settingsCategoryCard("Device & SIM", "Permissions, SIM selection and appearance", "DEVICE")
+            settingsCategoryCard("Privacy", "Choose which incoming SMS senders are accepted", "PRIVACY")
+            settingsCategoryCard("Server connection", "HTTPS API URL, device token and device ID", "CONNECTION")
+            settingsCategoryCard("Diagnostics", "Device ownership, SIM information and safe diagnostics", "DIAGNOSTICS")
+            settingsCategoryCard("Reliability", "Background operation, heartbeat and sync", "RELIABILITY")
+            settingsCategoryCard("Maintenance", "Automatic updates and installed app version", "MAINTENANCE")
+            return
+        }
+        if (settingsCategory == "DEVICE") {
+            permissionSetupCard(content)
+            settingsSection("DEVICE")
         val sim = card(content)
         title(sim, "▣  SIM Management")
         if (carriers.isEmpty()) sim.addView(label("No active SIM detected. Grant Phone permission and check SIM cards.", 12f, muted))
@@ -919,6 +938,8 @@ class MainActivity : AppCompatActivity() {
         }
         sim.addView(label("No automatic SIM fallback. The selected subscription is used for queued outgoing SMS.", 11f, muted))
 
+        }
+        if (settingsCategory == "DEVICE") {
         val appearance = card(content)
         title(appearance, "Appearance")
         appearance.addView(Switch(this).apply {
@@ -933,6 +954,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        }
+        if (settingsCategory == "PRIVACY") {
         settingsSection("PRIVACY")
         val privacy = card(content)
         title(privacy, "Incoming SMS sender allowlist")
@@ -945,6 +968,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Sender allowlist saved", Toast.LENGTH_SHORT).show()
         }
 
+        }
+        if (settingsCategory == "CONNECTION") {
         settingsSection("CONNECTION")
         val api = card(content)
         title(api, "PHPNuxBill API connection")
@@ -982,6 +1007,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        }
+        if (settingsCategory == "DIAGNOSTICS") {
         settingsSection("DEVICE INFORMATION")
         val diagnostics = card(content)
         title(diagnostics, "Diagnostics")
@@ -992,6 +1019,8 @@ class MainActivity : AppCompatActivity() {
             diagnostics.addView(label("SIM " + (index + 1) + " subscription ID: " + id, 11f, muted))
         }
 
+        }
+        if (settingsCategory == "RELIABILITY") {
         settingsSection("RELIABILITY")
         val system = card(content)
         title(system, "Background & sync")
@@ -1007,6 +1036,8 @@ class MainActivity : AppCompatActivity() {
         }
         system.addView(label("Xiaomi/MIUI: enable Autostart and set Battery saver to No restrictions. Android may defer background work under power-saving policies.", 11f, muted))
 
+        }
+        if (settingsCategory == "MAINTENANCE") {
         settingsSection("MAINTENANCE")
         val updates = card(content)
         title(updates, "App updates")
@@ -1044,6 +1075,25 @@ class MainActivity : AppCompatActivity() {
         val about = card(content)
         about.addView(label("JM SMS Gateway  •  v" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"), 13f, fg, true))
         about.addView(label("Independent PHPNuxBill SIM gateway.", 11f, muted))
+        }
+    }
+
+    private fun settingsCategoryCard(titleText: String, description: String, key: String) {
+        val item = card(content)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textColumn.addView(label(titleText, 15f, fg, true))
+        textColumn.addView(label(description, 11f, muted))
+        row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(label("›", 25f, accent, true))
+        item.addView(row)
+        item.setOnClickListener {
+            settingsCategory = key
+            render()
+        }
     }
 
     private fun settingsSection(name: String) {
