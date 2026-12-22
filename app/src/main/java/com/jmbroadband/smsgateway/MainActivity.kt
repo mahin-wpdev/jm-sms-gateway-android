@@ -16,6 +16,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import android.telephony.ServiceState
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -60,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val refreshGeneration = AtomicInteger()
     private var counts = 0 to 0
+    private var outgoingStateCounts: Map<String, Int> = emptyMap()
+    private var todayCounts = 0 to 0
     private var incomingRows = emptyList<IncomingSms>()
     private var outgoingRows = emptyList<OutgoingSummary>()
     private var incomingTotal = 0
@@ -157,15 +161,20 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             val result = GatewayStore(applicationContext).use { store ->
                 val newCounts = store.counts()
+                val newOutgoingStateCounts = store.outgoingStatusCounts()
+                val calendar = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+                val newTodayCounts = store.todayCounts(calendar.timeInMillis)
                 val inCount = store.incomingFilteredCount(query, start, end)
                 val outCount = store.outgoingFilteredCount(query, start, end)
                 val ins = store.incomingFilteredPage(currentInPage, PAGE_SIZE, query, start, end)
                 val outs = store.outgoingFilteredPage(currentOutPage, PAGE_SIZE, query, start, end)
-                DataSnapshot(newCounts, ins, inCount, outs, outCount)
+                DataSnapshot(newCounts, newOutgoingStateCounts, newTodayCounts, ins, inCount, outs, outCount)
             }
             runOnUiThread {
                 if (isFinishing || generation != refreshGeneration.get()) return@runOnUiThread
                 counts = result.counts
+                outgoingStateCounts = result.outgoingStateCounts
+                todayCounts = result.todayCounts
                 incomingRows = result.incoming
                 incomingTotal = result.incomingCount
                 outgoingRows = result.outgoing
@@ -177,6 +186,8 @@ class MainActivity : AppCompatActivity() {
 
     private data class DataSnapshot(
         val counts: Pair<Int, Int>,
+        val outgoingStateCounts: Map<String, Int>,
+        val todayCounts: Pair<Int, Int>,
         val incoming: List<IncomingSms>,
         val incomingCount: Int,
         val outgoing: List<OutgoingSummary>,
@@ -294,7 +305,7 @@ class MainActivity : AppCompatActivity() {
         overview.addView(label("Device owner: " + cfg.deviceOwnerLabel, 12f, muted, true))
         gap(overview, 12)
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Incoming pending" to counts.first, "Outgoing queued" to counts.second).forEach { item ->
+        listOf("Incoming today" to todayCounts.first, "Outgoing today" to todayCounts.second).forEach { item ->
             val column = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(10), dp(12), dp(5), dp(12))
@@ -305,6 +316,22 @@ class MainActivity : AppCompatActivity() {
             stats.addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
         }
         overview.addView(stats)
+        val statsSecond = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Pending upload" to counts.first, "Failed SMS" to (outgoingStateCounts["failed"] ?: 0)).forEach { item ->
+            val column = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(10), dp(5), dp(10))
+                background = shape(bg, 12)
+                addView(label(item.second.toString(), 22f, if (item.first == "Failed SMS" && item.second > 0) red else accent, true))
+                addView(label(item.first, 10f, muted))
+            }
+            statsSecond.addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(7) })
+        }
+        overview.addView(statsSecond)
+        overview.addView(label(
+            "Outgoing status  •  Queued ${outgoingStateCounts["queued"] ?: 0}  •  Sending ${outgoingStateCounts["sending"] ?: 0}  •  Submitted ${outgoingStateCounts["submitted_to_sim"] ?: 0}",
+            11f, muted
+        ))
 
         permissionSetupCard(content)
 
@@ -316,6 +343,10 @@ class MainActivity : AppCompatActivity() {
             13f,
             if (online) green else red,
             true
+        ))
+        status.addView(label(
+            if (subIds.isEmpty()) "SIM status: No active SIM detected" else "SIM status: ${simServiceStates().joinToString("  •  ")}",
+            12f, if (subIds.isEmpty()) red else green
         ))
         val attempted = cfg.lastSyncAttempt
         status.addView(label(
@@ -397,6 +428,24 @@ class MainActivity : AppCompatActivity() {
             background = shape(bg, 10)
         }
         paymentCard.addView(smsContent, LinearLayout.LayoutParams(-1, dp(150)).apply { topMargin = dp(5); bottomMargin = dp(8) })
+        val detectedProvider = label("Provider detection: paste a complete SMS to get a suggestion; confirm the gateway before submitting.", 11f, muted)
+        paymentCard.addView(detectedProvider)
+        smsContent.addTextChangedListener(simpleWatcher { text ->
+            val lower = text.lowercase(Locale.ROOT)
+            val suggestion = when {
+                lower.contains("nagad") -> 2
+                lower.contains("bkash") && (lower.contains("merchant") || lower.contains("payment received")) -> 1
+                lower.contains("bkash") -> 0
+                else -> -1
+            }
+            if (suggestion >= 0) {
+                detectedProvider.text = "Suggested provider: ${methods[suggestion].first}  •  please confirm the selection"
+                detectedProvider.setTextColor(accent)
+            } else {
+                detectedProvider.text = "Provider detection: no confident match; choose the gateway manually."
+                detectedProvider.setTextColor(muted)
+            }
+        })
 
         val submit = Button(this).apply {
             text = "Submit & Verify Payment"
@@ -421,10 +470,15 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val method = methods[provider.selectedItemPosition].second
-            submit.isEnabled = false
-            submit.text = "Verifying..."
-            io.execute {
-                try {
+            AlertDialog.Builder(this)
+                .setTitle("Confirm payment details")
+                .setMessage("Gateway: ${methods[provider.selectedItemPosition].first}\n\n${paymentPreview(message)}\n\nThese are local suggestions only. PHPNuxBill will perform the final provider, customer and duplicate-TrxID verification before any wallet credit.")
+                .setNegativeButton("Edit", null)
+                .setPositiveButton("Confirm & Verify") { _, _ ->
+                    submit.isEnabled = false
+                    submit.text = "Verifying..."
+                    io.execute {
+                        try {
                     val result = sendManualPayment(method, message)
                     runOnUiThread {
                         submit.isEnabled = true
@@ -460,8 +514,10 @@ class MainActivity : AppCompatActivity() {
                             .setPositiveButton("OK", null)
                             .show()
                     }
+                        }
+                    }
                 }
-            }
+                .show()
         }
         button(paymentCard, "Back to Dashboard") {
             page = "Home"
@@ -470,6 +526,15 @@ class MainActivity : AppCompatActivity() {
         val note = card(content)
         title(note, "Important")
         note.addView(label("শুধু আসল provider SMS হুবহু পেস্ট করবেন। Reference, Amount বা TrxID না মিললে wallet credit হবে না। একই TrxID দ্বিতীয়বার গ্রহণ করা হবে না।", 12f, muted))
+    }
+
+    private fun paymentPreview(message: String): String {
+        fun extract(pattern: String): String = Regex(pattern, RegexOption.IGNORE_CASE).find(message)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val amount = extract("(?:Tk|BDT|৳)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
+        val reference = extract("\\bRef(?:erence)?\\s*[:\\-]?\\s*([A-Za-z0-9_.-]+)")
+        val trxId = extract("\\bTrx\\s*ID\\s*[:\\-]?\\s*([A-Za-z0-9]+)")
+        val sender = extract("\\bfrom\\s+(\\+?[0-9]{10,14})")
+        return "Amount: ${amount.ifBlank { "Not detected" }}\nCustomer reference: ${reference.ifBlank { "Not detected" }}\nTrxID: ${trxId.ifBlank { "Not detected" }}\nSender: ${sender.ifBlank { "Not detected" }}"
     }
 
     private fun manualPinnedFactory(): javax.net.ssl.SSLSocketFactory {
@@ -504,6 +569,8 @@ class MainActivity : AppCompatActivity() {
             connection.doOutput = true
             connection.setRequestProperty("Authorization", "Bearer ${cfg.token}")
             connection.setRequestProperty("X-Installation-ID", cfg.installationId)
+            connection.setRequestProperty("X-App-Version", BuildConfig.VERSION_NAME)
+            connection.setRequestProperty("X-App-Version-Code", BuildConfig.VERSION_CODE.toString())
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject().put("device_id", cfg.deviceId).put("payment_method", method).put("message", message)
@@ -580,7 +647,7 @@ class MainActivity : AppCompatActivity() {
                 button(header, "⋮  Action") { showIncomingActions(message) }
                 listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)), 10f, muted))
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Server synced" else "Waiting for server sync", 10f, if (message.uploaded) green else muted))
             }
             pager(listCard, inPage, incomingTotal, PAGE_SIZE) {
                 inPage = it
@@ -605,9 +672,10 @@ class MainActivity : AppCompatActivity() {
                 button(header, "⋮  Action") { showOutgoingActions(message) }
                 listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)), 10f, muted))
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  Attempts: ${message.sendAttempts}  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
                 if (message.status == "failed") {
-                    listCard.addView(label("SIM/operator rejected this SMS. Check SIM balance, signal and SMS service.", 11f, red))
+                    val reasons = GatewayStore(applicationContext).use { it.partFailureReasons(message.id) }
+                    listCard.addView(label("Failure: ${reasons.joinToString("; ").ifBlank { "No definitive modem reason recorded" }}. Check SIM balance, signal and SMS service.", 11f, red))
                 }
             }
             pager(listCard, outPage, outgoingTotal, PAGE_SIZE) {
@@ -629,7 +697,7 @@ class MainActivity : AppCompatActivity() {
         val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
         AlertDialog.Builder(this)
             .setTitle("Incoming SMS actions")
-            .setItems(arrayOf("Sync gateway now", "Copy message", "Copy sender", "Share message", "View details")) { _, which ->
+            .setItems(arrayOf("Sync gateway now", "Copy message", "Copy sender", "Share message", "View details", "Delete local copy")) { _, which ->
                 when (which) {
                     0 -> syncMessageAction("Incoming", message.id.toString())
                     1 -> copyMessageText(message.body)
@@ -637,8 +705,18 @@ class MainActivity : AppCompatActivity() {
                     3 -> shareMessage(message.body)
                     4 -> AlertDialog.Builder(this)
                         .setTitle("Incoming SMS details")
-                        .setMessage("Local ID: ${message.id}\nSender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
+                        .setMessage("Local ID: ${message.id}\nSender: ${message.sender}\nReceived: $date\nServer sync: ${if (message.uploaded) "Accepted" else "Pending upload"}\n\nMessage:\n${message.body}")
                         .setPositiveButton("Close", null)
+                        .show()
+                    5 -> AlertDialog.Builder(this)
+                        .setTitle("Delete local copy?")
+                        .setMessage("This removes only this phone's local history row. It does not delete the server-side message or reverse any payment processing.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            val deleted = GatewayStore(applicationContext).use { it.deleteIncomingLocalCopy(message.id) }
+                            Toast.makeText(this, if (deleted) "Local copy deleted" else "Message was not found", Toast.LENGTH_SHORT).show()
+                            loadData()
+                        }
                         .show()
                 }
             }
@@ -650,6 +728,7 @@ class MainActivity : AppCompatActivity() {
             GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
         val actions = mutableListOf("Sync gateway now", "Copy message", "Copy phone number", "Share message", "View details")
         if (canRetry) actions += "Retry after checking SIM balance"
+        actions += "View retry history"
         val date = DateFormat.getDateTimeInstance().format(Date(message.createdAt))
         AlertDialog.Builder(this)
             .setTitle("Outgoing SMS actions")
@@ -659,14 +738,32 @@ class MainActivity : AppCompatActivity() {
                     "Copy message" -> copyMessageText(message.body)
                     "Copy phone number" -> copyMessageText(message.phone)
                     "Share message" -> shareMessage("To: ${message.phone}\n${message.body}")
-                    "View details" -> AlertDialog.Builder(this)
-                        .setTitle("Outgoing SMS details")
-                        .setMessage("Message ID: ${message.id}\nPhone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
-                        .setPositiveButton("Close", null)
-                        .show()
+                    "View details" -> {
+                        val parts = GatewayStore(applicationContext).use { it.partResults(message.id) }
+                        val failureReasons = GatewayStore(applicationContext).use { it.partFailureReasons(message.id) }
+                        val retryAt = if (message.retryAfter > System.currentTimeMillis()) formatTime(message.retryAfter) else "Not scheduled"
+                        AlertDialog.Builder(this)
+                            .setTitle("Outgoing SMS details")
+                            .setMessage("Message ID: ${message.id}\nPhone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\nLast updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}\nAttempts: ${message.sendAttempts}\nParts: ${message.partCount}  •  Success ${parts.first} / Failed ${parts.second} / Pending ${parts.third}\nServer status: ${if (message.statusReported) "Reported" else "Waiting to report"}\nSafe retry: ${if (message.retryable) "Allowed after confirmed failure" else "Blocked / not confirmed"}\nFailure reason: ${failureReasons.joinToString("; ").ifBlank { "None recorded" }}\nNext retry: $retryAt\n\nMessage:\n${message.body}")
+                            .setPositiveButton("Close", null)
+                            .show()
+                    }
+                    "View retry history" -> showOutgoingHistory(message)
                     "Retry after checking SIM balance" -> confirmManualRetry(message)
                 }
             }
+            .show()
+    }
+
+    private fun showOutgoingHistory(message: OutgoingSummary) {
+        val events = GatewayStore(applicationContext).use { it.attemptHistory(message.id) }
+        val body = if (events.isEmpty()) "No retry or delivery callback history is available for this message." else events.joinToString("\n\n") {
+            "${formatTime(it.at)}  •  Attempt ${it.attempt}\n${it.event.replace('_', ' ')}\n${it.detail}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("SMS retry history")
+            .setMessage(body)
+            .setPositiveButton("Close", null)
             .show()
     }
 
@@ -750,7 +847,8 @@ class MainActivity : AppCompatActivity() {
         title(sim, "▣  SIM Management")
         if (carriers.isEmpty()) sim.addView(label("No active SIM detected. Grant Phone permission and check SIM cards.", 12f, muted))
         carriers.forEachIndexed { index, carrier ->
-            sim.addView(label("SIM " + (index + 1) + "  •  " + carrier, 13f, fg))
+            val service = simServiceStates().getOrNull(index) ?: "Service state unavailable"
+            sim.addView(label("SIM " + (index + 1) + "  •  " + carrier + "  •  " + service, 13f, if (service == "In service") green else muted))
         }
         val spinner = Spinner(this)
         spinner.adapter = ArrayAdapter(
@@ -822,7 +920,6 @@ class MainActivity : AppCompatActivity() {
                     apiUrlDraft = cfg.baseUrl
                     tokenDraft = cfg.token
                     deviceIdDraft = cfg.deviceId
-                    GatewaySyncScheduler.start(this)
                     GatewaySyncScheduler.enqueueNow(this)
                     Toast.makeText(this, "API settings saved", Toast.LENGTH_SHORT).show()
                 }
@@ -842,6 +939,7 @@ class MainActivity : AppCompatActivity() {
         title(system, "Background & sync")
         system.addView(label("Heartbeat interval is controlled by PHPNuxBill Admin → Settings → App. Current server interval: " + cfg.heartbeatMinutes + " minute(s).", 12f, muted))
         button(system, "⟳  Sync / handshake now") { requestSync() }
+        button(system, "Export sanitized diagnostics") { exportSanitizedDiagnostics() }
         button(system, "Allow background operation") {
             try {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + packageName)))
@@ -853,6 +951,17 @@ class MainActivity : AppCompatActivity() {
 
         val updates = card(content)
         title(updates, "App updates")
+        updates.addView(Switch(this).apply {
+            text = "Automatic updates (Wi-Fi / unmetered only)"
+            textSize = 13f
+            setTextColor(fg)
+            isChecked = cfg.autoUpdatesEnabled
+            setOnCheckedChangeListener { _, enabled ->
+                cfg.autoUpdatesEnabled = enabled
+                GitHubUpdateScheduler.start(this@MainActivity)
+                Toast.makeText(this@MainActivity, if (enabled) "Automatic updates enabled" else "Automatic updates paused", Toast.LENGTH_SHORT).show()
+            }
+        })
         updates.addView(label("Installed version: " + (packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"), 12f, muted))
         updates.addView(label("Automatic update downloads require an unmetered network.", 11f, muted))
         button(updates, "Check for updates now", true) {
@@ -884,6 +993,39 @@ class MainActivity : AppCompatActivity() {
             onChanged(s?.toString().orEmpty())
         }
         override fun afterTextChanged(s: android.text.Editable?) = Unit
+    }
+
+    private fun exportSanitizedDiagnostics() {
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown" } catch (_: Exception) { "unknown" }
+        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) else true
+        val text = buildString {
+            appendLine("JM SMS Gateway diagnostics")
+            appendLine("App version: $version")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+            appendLine("API configured: ${cfg.baseUrl.isNotBlank() && cfg.token.isNotBlank() && cfg.deviceId.isNotBlank()}")
+            appendLine("Validated network: ${hasValidatedNetwork()}")
+            appendLine("Active SIM subscriptions: ${subIds.size}")
+            appendLine("SIM carriers: ${carriers.size}")
+            appendLine("Heartbeat interval: ${cfg.heartbeatMinutes} minute(s)")
+            appendLine("Automatic updates enabled: ${cfg.autoUpdatesEnabled}")
+            appendLine("Last sync attempt: ${if (cfg.lastSyncAttempt > 0) formatTime(cfg.lastSyncAttempt) else "Not recorded"}")
+            appendLine("Last successful sync: ${if (cfg.lastSyncSuccessAt > 0) formatTime(cfg.lastSyncSuccessAt) else "Not recorded"}")
+            appendLine("Sync error present: ${cfg.lastError.isNotBlank()} (details intentionally withheld)")
+            appendLine("Battery optimization exemption: $batteryExempt")
+            appendLine("Receive SMS permission: ${permissionGranted(Manifest.permission.RECEIVE_SMS)}")
+            appendLine("Send SMS permission: ${permissionGranted(Manifest.permission.SEND_SMS)}")
+            appendLine("Phone permission: ${permissionGranted(Manifest.permission.READ_PHONE_STATE)}")
+            appendLine("Notifications permission: ${if (android.os.Build.VERSION.SDK_INT >= 33) permissionGranted(Manifest.permission.POST_NOTIFICATIONS) else "Not required"}")
+            appendLine("Outgoing status counts: ${outgoingStateCounts.toSortedMap()}")
+            appendLine("Incoming pending upload count: ${counts.first}")
+            appendLine("Privacy: no SMS bodies, phone numbers, device token, device ID, installation ID or raw server error included.")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "JM SMS Gateway diagnostics")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Share sanitized diagnostics"))
     }
 
     private fun requestSync() {
@@ -1032,6 +1174,24 @@ class MainActivity : AppCompatActivity() {
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         render()
+    }
+
+    private fun simServiceStates(): List<String> {
+        if (!permissionGranted(Manifest.permission.READ_PHONE_STATE)) return emptyList()
+        val manager = getSystemService(TelephonyManager::class.java)
+        return subIds.map { subscriptionId ->
+            try {
+                val state = manager.createForSubscriptionId(subscriptionId).serviceState?.state
+                when (state) {
+                    ServiceState.STATE_IN_SERVICE -> "In service"
+                    ServiceState.STATE_OUT_OF_SERVICE -> "Out of service"
+                    ServiceState.STATE_EMERGENCY_ONLY -> "Emergency only"
+                    ServiceState.STATE_POWER_OFF -> "Radio off"
+                    else -> "Service state unavailable"
+                }
+            } catch (_: SecurityException) { "Permission restricted" }
+            catch (_: Exception) { "Service state unavailable" }
+        }
     }
 
     private fun loadSims() {

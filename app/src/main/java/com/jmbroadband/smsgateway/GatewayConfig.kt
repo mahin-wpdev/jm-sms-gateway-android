@@ -76,6 +76,10 @@ class GatewayConfig private constructor(context: Context) {
         get() = p.getBoolean("dark_theme", true)
         set(value) { p.edit().putBoolean("dark_theme", value).apply() }
 
+    var autoUpdatesEnabled: Boolean
+        get() = p.getBoolean("auto_updates_enabled", true)
+        set(value) { p.edit().putBoolean("auto_updates_enabled", value).apply() }
+
     var heartbeatMinutes: Int
         get() = p.getInt("heartbeat_minutes", 10)
         set(value) { p.edit().putInt("heartbeat_minutes", value.coerceIn(1, 1440)).apply() }

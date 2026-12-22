@@ -39,7 +39,6 @@ object GatewaySyncScheduler {
             ExistingWorkPolicy.KEEP,
             request
         )
-        enqueueNow(context)
     }
 
     fun enqueue(context: Context, minutes: Int = GatewayConfig.get(context).heartbeatMinutes) {

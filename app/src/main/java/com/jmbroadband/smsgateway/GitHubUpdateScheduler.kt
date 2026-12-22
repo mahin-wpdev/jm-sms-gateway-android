@@ -14,6 +14,10 @@ import java.util.concurrent.TimeUnit
 object GitHubUpdateScheduler {
     fun start(context: Context) {
         val app = context.applicationContext
+        if (!GatewayConfig.get(app).autoUpdatesEnabled) {
+            WorkManager.getInstance(app).cancelUniqueWork("jm-github-update-periodic")
+            return
+        }
         val unmetered = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
         val periodic = PeriodicWorkRequestBuilder<GitHubUpdateWorker>(12, TimeUnit.HOURS)
             .setConstraints(unmetered).build()
