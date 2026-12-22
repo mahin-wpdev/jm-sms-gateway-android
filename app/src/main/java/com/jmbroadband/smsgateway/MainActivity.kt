@@ -324,6 +324,21 @@ class MainActivity : AppCompatActivity() {
             12f,
             muted
         ))
+        val lastSuccess = cfg.lastSyncSuccessAt
+        status.addView(label(
+            if (lastSuccess == 0L) "Last successful sync: Not yet recorded"
+            else "Last successful sync: " + formatTime(lastSuccess),
+            12f,
+            muted
+        ))
+        if (lastSuccess > 0L) {
+            val nextHeartbeat = lastSuccess + cfg.heartbeatMinutes * 60_000L
+            status.addView(label(
+                "Next heartbeat target: " + formatTime(nextHeartbeat) + " (approx.; Android may defer background work)",
+                11f,
+                muted
+            ))
+        }
         status.addView(label(
             if (cfg.lastError.isBlank()) "Last error: None" else "Last error: " + cfg.lastError,
             12f,

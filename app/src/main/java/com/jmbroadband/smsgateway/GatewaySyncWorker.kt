@@ -24,22 +24,29 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  override fun doWork():Result = synchronized(SYNC_LOCK) { runSync() }
  private fun runSync():Result {
   cfg.lastSyncAttempt=System.currentTimeMillis()
+  var scheduleNextHeartbeat=false
   return try{
-   if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank())return Result.success()
-   Log.i("JMGateway","handshake starting")
-   val hs=JSONObject(call("/handshake?device_id="+cfg.deviceId))
-   if(!hs.optBoolean("success"))error("Handshake rejected")
-   cfg.deviceOwnerLabel = hs.optString("device_owner_label", "Not assigned")
-   hs.optJSONArray("allowed_senders")?.let { senders ->
-    cfg.mergeServerSenders((0 until senders.length()).mapNotNull { senders.optString(it).takeIf(String::isNotBlank) })
+   if(cfg.baseUrl.isBlank()||cfg.token.isBlank()||cfg.deviceId.isBlank()){
+    scheduleNextHeartbeat=true
+    Result.success()
+   }else{
+    Log.i("JMGateway","handshake starting")
+    val hs=JSONObject(call("/handshake?device_id="+cfg.deviceId))
+    if(!hs.optBoolean("success"))error("Handshake rejected")
+    cfg.deviceOwnerLabel = hs.optString("device_owner_label", "Not assigned")
+    hs.optJSONArray("allowed_senders")?.let { senders ->
+     cfg.mergeServerSenders((0 until senders.length()).mapNotNull { senders.optString(it).takeIf(String::isNotBlank) })
+    }
+    val interval=(hs.optInt("heartbeat_interval_seconds",600)/60).coerceIn(1,1440)
+    cfg.heartbeatMinutes=interval
+    cfg.lastHeartbeat=hs.optString("server_time",java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date()))
+    Log.i("JMGateway","handshake ok interval=$interval pending="+hs.optInt("pending_outgoing"))
+    uploadIncoming();fetchAndSend();uploadFinalStatuses()
+    cfg.lastSyncSuccessAt=System.currentTimeMillis()
+    cfg.lastError=""
+    scheduleNextHeartbeat=true
+    Result.success()
    }
-   val interval=(hs.optInt("heartbeat_interval_seconds",600)/60).coerceIn(1,1440)
-   cfg.heartbeatMinutes=interval
-   cfg.lastHeartbeat=hs.optString("server_time",java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date()))
-   Log.i("JMGateway","handshake ok interval=$interval pending="+hs.optInt("pending_outgoing"))
-   uploadIncoming();fetchAndSend();uploadFinalStatuses()
-   cfg.lastError=""
-   Result.success()
   }catch(e:Exception){
    val detail=e.message.orEmpty()
    cfg.lastError=when {
@@ -52,8 +59,13 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
    Log.e("JMGateway","sync failed: "+e.javaClass.simpleName, e);Result.retry()
   }
   finally{
-   try{if(inputData.getBoolean("heartbeat",false))GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)}
-   finally{db.close()}
+   try{
+    // WorkManager already retries a failed request. Append the next heartbeat only
+    // after success, otherwise every retry would append another delayed heartbeat.
+    if(scheduleNextHeartbeat && inputData.getBoolean("heartbeat",false)) {
+     GatewaySyncScheduler.enqueueNext(applicationContext,cfg.heartbeatMinutes)
+    }
+   }finally{db.close()}
   }
  }
  private fun pinnedFactory():SSLSocketFactory{
