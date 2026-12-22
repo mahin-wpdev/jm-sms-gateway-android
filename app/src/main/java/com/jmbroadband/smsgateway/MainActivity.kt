@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -381,7 +383,13 @@ class MainActivity : AppCompatActivity() {
             if (incomingRows.isEmpty()) listCard.addView(label("No incoming messages match this filter.", 13f, muted))
             incomingRows.forEach { message ->
                 gap(listCard, 9)
-                listCard.addView(label(message.sender, 13f, accent, true))
+                val header = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                header.addView(label(message.sender, 13f, accent, true), LinearLayout.LayoutParams(0, -2, 1f))
+                button(header, "⋮  Action") { showIncomingActions(message) }
+                listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg))
                 listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)), 10f, muted))
             }
@@ -395,32 +403,22 @@ class MainActivity : AppCompatActivity() {
             if (outgoingRows.isEmpty()) listCard.addView(label("No outgoing messages match this filter.", 13f, muted))
             outgoingRows.forEach { message ->
                 gap(listCard, 9)
-                listCard.addView(label(
+                val header = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                header.addView(label(
                     message.phone + "  •  " + statusLabel(message.status),
                     13f,
                     statusColor(message.status),
                     true
-                ))
+                ), LinearLayout.LayoutParams(0, -2, 1f))
+                button(header, "⋮  Action") { showOutgoingActions(message) }
+                listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg))
                 listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)), 10f, muted))
                 if (message.status == "failed") {
                     listCard.addView(label("SIM/operator rejected this SMS. Check SIM balance, signal and SMS service.", 11f, red))
-                    val canRetry = GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
-                    if (canRetry) button(listCard, "↻  Retry after checking SIM balance", true) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Retry this SMS?")
-                            .setMessage("Check that the SIM has sufficient balance and service. The message will be queued again. Do not retry if you are unsure whether it was already delivered.")
-                            .setNegativeButton("Cancel", null)
-                            .setPositiveButton("Retry") { _, _ ->
-                                val queued = GatewayStore(applicationContext).use { it.manuallyRetryFailed(message.id) }
-                                if (queued) {
-                                    Toast.makeText(this, "SMS queued for retry", Toast.LENGTH_SHORT).show()
-                                    requestSync()
-                                    loadData()
-                                } else Toast.makeText(this, "This SMS is not safe to retry", Toast.LENGTH_LONG).show()
-                            }
-                            .show()
-                    }
                 }
             }
             pager(listCard, outPage, outgoingTotal, PAGE_SIZE) {
@@ -429,6 +427,69 @@ class MainActivity : AppCompatActivity() {
             }
         }
         button(content, "⟳  Sync now") { requestSync() }
+    }
+
+
+    private fun copyMessageText(text: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("SMS message", text))
+        Toast.makeText(this, "Message copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showIncomingActions(message: IncomingSms) {
+        val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
+        AlertDialog.Builder(this)
+            .setTitle("Incoming SMS actions")
+            .setItems(arrayOf("Copy message", "View details")) { _, which ->
+                when (which) {
+                    0 -> copyMessageText(message.body)
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle("Incoming SMS details")
+                        .setMessage("Sender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
+                        .setPositiveButton("Close", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun showOutgoingActions(message: OutgoingSummary) {
+        val canRetry = message.status == "failed" &&
+            GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
+        val actions = mutableListOf("Copy message", "Copy phone number", "View details")
+        if (canRetry) actions += "Retry after checking SIM balance"
+        val date = DateFormat.getDateTimeInstance().format(Date(message.createdAt))
+        AlertDialog.Builder(this)
+            .setTitle("Outgoing SMS actions")
+            .setItems(actions.toTypedArray()) { _, which ->
+                when (actions[which]) {
+                    "Copy message" -> copyMessageText(message.body)
+                    "Copy phone number" -> copyMessageText(message.phone)
+                    "View details" -> AlertDialog.Builder(this)
+                        .setTitle("Outgoing SMS details")
+                        .setMessage("Phone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
+                        .setPositiveButton("Close", null)
+                        .show()
+                    "Retry after checking SIM balance" -> confirmManualRetry(message)
+                }
+            }
+            .show()
+    }
+
+    private fun confirmManualRetry(message: OutgoingSummary) {
+        AlertDialog.Builder(this)
+            .setTitle("Retry this SMS?")
+            .setMessage("Check that the SIM has sufficient balance and service. The message will be queued again. Do not retry if you are unsure whether it was already delivered.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Retry") { _, _ ->
+                val queued = GatewayStore(applicationContext).use { it.manuallyRetryFailed(message.id) }
+                if (queued) {
+                    Toast.makeText(this, "SMS queued for retry", Toast.LENGTH_SHORT).show()
+                    requestSync()
+                    loadData()
+                } else Toast.makeText(this, "This SMS is not safe to retry", Toast.LENGTH_LONG).show()
+            }
+            .show()
     }
 
     private fun chooseFilterDate() {
