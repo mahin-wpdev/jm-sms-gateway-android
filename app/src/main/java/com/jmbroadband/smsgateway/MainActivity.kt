@@ -415,7 +415,19 @@ class MainActivity : AppCompatActivity() {
     private fun manualPayment() {
         val paymentCard = card(content)
         title(paymentCard, "Manual SMS verification")
-        paymentCard.addView(label("Select the payment gateway, paste the complete SMS exactly as received, then submit. Customer Reference and TrxID must be visible.", 12f, muted))
+        paymentCard.addView(label("A guided, safe flow for verifying a customer payment.", 12f, muted))
+        gap(paymentCard, 10)
+        val steps = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            background = shape(bg, 12)
+        }
+        listOf("1  Gateway", "2  Paste SMS", "3  Verify").forEachIndexed { index, step ->
+            steps.addView(label(step, 10f, if (index == 0) accent else muted, index == 0),
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        paymentCard.addView(steps)
         gap(paymentCard, 8)
 
         val methods = listOf(
@@ -443,7 +455,20 @@ class MainActivity : AppCompatActivity() {
         paymentCard.addView(smsContent, LinearLayout.LayoutParams(-1, dp(150)).apply { topMargin = dp(5); bottomMargin = dp(8) })
         val detectedProvider = label("Provider detection: paste a complete SMS to get a suggestion; confirm the gateway before submitting.", 11f, muted)
         paymentCard.addView(detectedProvider)
+        val previewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = shape(bg, 12)
+        }
+        previewCard.addView(label("LIVE PAYMENT PREVIEW  ·  NOT VERIFIED", 10f, accent, true))
+        val previewText = label("Amount, customer reference and TrxID will appear here after pasting the SMS.", 11f, muted)
+        previewText.setPadding(0, dp(5), 0, 0)
+        previewCard.addView(previewText)
+        paymentCard.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
         smsContent.addTextChangedListener(simpleWatcher { text ->
+            previewText.text = if (text.isBlank()) {
+                "Amount, customer reference and TrxID will appear here after pasting the SMS."
+            } else paymentPreview(text)
             val lower = text.lowercase(Locale.ROOT)
             val suggestion = when {
                 lower.contains("nagad") -> 2
@@ -454,6 +479,7 @@ class MainActivity : AppCompatActivity() {
             if (suggestion >= 0) {
                 detectedProvider.text = "Suggested provider: ${methods[suggestion].first}  •  please confirm the selection"
                 detectedProvider.setTextColor(accent)
+                if (provider.selectedItemPosition != suggestion) provider.setSelection(suggestion)
             } else {
                 detectedProvider.text = "Provider detection: no confident match; choose the gateway manually."
                 detectedProvider.setTextColor(muted)
@@ -659,7 +685,18 @@ class MainActivity : AppCompatActivity() {
                 header.addView(label(message.sender, 13f, accent, true), LinearLayout.LayoutParams(0, -2, 1f))
                 button(header, "⋮  Action") { showIncomingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg).apply { setPadding(0, dp(5), 0, dp(7)) })
+                listCard.addView(label(message.body, 14f, fg).apply {
+                    setPadding(0, dp(7), 0, dp(8))
+                    setOnClickListener {
+                        val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Incoming message")
+                            .setMessage("Sender: ${message.sender}\nReceived: $date\nServer sync: ${if (message.uploaded) "Accepted" else "Pending upload"}\n\n${message.body}")
+                            .setPositiveButton("Close", null)
+                            .setNeutralButton("Actions") { _, _ -> showIncomingActions(message) }
+                            .show()
+                    }
+                })
                 listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Synced" else "Waiting to sync", 10f, if (message.uploaded) green else muted))
             }
             pager(listCard, inPage, incomingTotal, PAGE_SIZE) {
@@ -684,7 +721,10 @@ class MainActivity : AppCompatActivity() {
                 ), LinearLayout.LayoutParams(0, -2, 1f))
                 button(header, "⋮  Action") { showOutgoingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg).apply { setPadding(0, dp(5), 0, dp(7)) })
+                listCard.addView(label(message.body, 14f, fg).apply {
+                    setPadding(0, dp(7), 0, dp(8))
+                    setOnClickListener { showOutgoingActions(message) }
+                })
                 listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  ${message.sendAttempts} attempt(s)  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
                 if (message.status == "failed") {
                     val reasons = GatewayStore(applicationContext).use { it.partFailureReasons(message.id) }
@@ -856,6 +896,7 @@ class MainActivity : AppCompatActivity() {
     private fun settings() {
         permissionSetupCard(content)
 
+        settingsSection("DEVICE")
         val sim = card(content)
         title(sim, "▣  SIM Management")
         if (carriers.isEmpty()) sim.addView(label("No active SIM detected. Grant Phone permission and check SIM cards.", 12f, muted))
@@ -892,6 +933,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        settingsSection("PRIVACY")
         val privacy = card(content)
         title(privacy, "Incoming SMS sender allowlist")
         privacy.addView(label("Only messages from these senders are saved locally and uploaded. PHPNuxBill may add configured senders during handshake.", 11f, muted))
@@ -903,6 +945,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Sender allowlist saved", Toast.LENGTH_SHORT).show()
         }
 
+        settingsSection("CONNECTION")
         val api = card(content)
         title(api, "PHPNuxBill API connection")
         api.addView(label("API URL (HTTPS)", 11f, muted))
@@ -939,6 +982,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        settingsSection("DEVICE INFORMATION")
         val diagnostics = card(content)
         title(diagnostics, "Diagnostics")
         diagnostics.addView(label("Installation ID: " + cfg.installationId, 11f, muted))
@@ -948,6 +992,7 @@ class MainActivity : AppCompatActivity() {
             diagnostics.addView(label("SIM " + (index + 1) + " subscription ID: " + id, 11f, muted))
         }
 
+        settingsSection("RELIABILITY")
         val system = card(content)
         title(system, "Background & sync")
         system.addView(label("Heartbeat interval is controlled by PHPNuxBill Admin → Settings → App. Current server interval: " + cfg.heartbeatMinutes + " minute(s).", 12f, muted))
@@ -962,6 +1007,7 @@ class MainActivity : AppCompatActivity() {
         }
         system.addView(label("Xiaomi/MIUI: enable Autostart and set Battery saver to No restrictions. Android may defer background work under power-saving policies.", 11f, muted))
 
+        settingsSection("MAINTENANCE")
         val updates = card(content)
         title(updates, "App updates")
         updates.addView(Switch(this).apply {
@@ -998,6 +1044,14 @@ class MainActivity : AppCompatActivity() {
         val about = card(content)
         about.addView(label("JM SMS Gateway  •  v" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"), 13f, fg, true))
         about.addView(label("Independent PHPNuxBill SIM gateway.", 11f, muted))
+    }
+
+    private fun settingsSection(name: String) {
+        val heading = label(name, 10f, accent, true).apply {
+            letterSpacing = 1.25f
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+        }
+        content.addView(heading)
     }
 
     private fun simpleWatcher(onChanged: (String) -> Unit) = object : android.text.TextWatcher {
