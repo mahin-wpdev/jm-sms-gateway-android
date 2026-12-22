@@ -116,17 +116,19 @@ class MainActivity : AppCompatActivity() {
     }
     private fun card(parent: LinearLayout) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = shape(surface)
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        setPadding(dp(17), dp(16), dp(17), dp(16))
+        background = shape(surface, 18)
+        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
     }
     private fun button(parent: LinearLayout, text: String, primary: Boolean = false, click: () -> Unit) {
         parent.addView(Button(this).apply {
             this.text = text
             isAllCaps = false
             textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(48)
             setTextColor(if (primary) Color.WHITE else fg)
-            background = shape(if (primary) accent else surface, 12)
+            background = shape(if (primary) accent else bg, 14)
             setOnClickListener { click() }
         }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(5) })
     }
@@ -195,13 +197,18 @@ class MainActivity : AppCompatActivity() {
     )
 
     private fun render() {
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (dark) 0 else
+            (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(10))
+            setPadding(dp(20), dp(14), dp(20), dp(8))
         }
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -210,45 +217,35 @@ class MainActivity : AppCompatActivity() {
         brand.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_jm_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) })
-        brand.addView(label("JM SMS GATEWAY", 11f, accent, true))
+        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(9) })
+        val brandText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brandText.addView(label("JM SMS GATEWAY", 11f, fg, true))
+        brandText.addView(label("PHPNuxBill device", 10f, muted))
+        brand.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
+        val connected = cfg.baseUrl.isNotBlank() && cfg.token.isNotBlank() && cfg.deviceId.isNotBlank()
+        val connectionPill = TextView(this).apply {
+            text = if (connected) "●  READY" else "●  SETUP"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (connected) green else Color.rgb(235, 166, 62))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = shape(if (dark) Color.rgb(27, 55, 58) else Color.rgb(230, 246, 239), 20)
+        }
+        brand.addView(connectionPill)
         header.addView(brand)
-
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
         val heading = when (page) {
-            "Home" -> "⌂  Dashboard"
-            "Messages" -> "✉  Messages"
-            "Manual" -> "৳  Manual Recharge"
-            else -> "⚙  Settings"
+            "Home" -> "Dashboard"
+            "Messages" -> "Messages"
+            "Manual" -> "Manual recharge"
+            else -> "Settings"
         }
-        top.addView(label(heading, 24f, fg, true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (page == "Messages") {
-            top.addView(TextView(this).apply {
-                text = "☰  Menu"
-                textSize = 12f
-                setTextColor(accent)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                setOnClickListener {
-                    val popup = PopupMenu(this@MainActivity, this)
-                    popup.menu.add("✉  Incoming")
-                    popup.menu.add("➤  Outgoing")
-                    popup.setOnMenuItemClickListener { item ->
-                        messageTab = if (item.title.toString().contains("Incoming")) "Incoming" else "Outgoing"
-                        inPage = 1
-                        outPage = 1
-                        render()
-                        loadData()
-                        true
-                    }
-                    popup.show()
-                }
-            })
-        }
-        header.addView(top)
-        header.addView(label("Secure connection  •  PHPNuxBill", 11f, muted))
+        header.addView(label(heading, 27f, fg, true).apply { setPadding(0, dp(14), 0, dp(2)) })
+        header.addView(label(when (page) {
+            "Home" -> "Your gateway at a glance"
+            "Messages" -> "Incoming and outgoing activity"
+            "Manual" -> "Verify a customer payment"
+            else -> "Manage your gateway device"
+        }, 12f, muted))
         root.addView(header)
 
         val scroll = ScrollView(this)
@@ -270,22 +267,38 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             background = shape(surface, 0)
             setPadding(dp(8), dp(7), dp(8), dp(7))
+            elevation = dp(8).toFloat()
         }
-        listOf("Home" to "⌂", "Messages" to "✉", "Settings" to "⚙").forEach { item ->
+        listOf("Home" to "⌂", "Messages" to "▤", "Manual" to "৳", "Settings" to "⚙").forEach { item ->
             val name = item.first
-            val icon = item.second
-            nav.addView(TextView(this).apply {
-                text = icon + "  " + name
-                textSize = 12f
+            val selected = page == name
+            val itemView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setTextColor(if (page == name) accent else muted)
-                setPadding(dp(5), dp(12), dp(5), dp(12))
+                setPadding(dp(3), dp(7), dp(3), dp(7))
+                background = if (selected) shape(if (dark) Color.rgb(31, 57, 91) else Color.rgb(231, 240, 255), 14) else null
                 setOnClickListener {
-                    page = name
-                    render()
-                    loadData()
+                    if (page != name) {
+                        page = name
+                        render()
+                        loadData()
+                    }
                 }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            itemView.addView(TextView(this).apply {
+                text = item.second
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(if (selected) accent else muted)
+            })
+            itemView.addView(TextView(this).apply {
+                text = when (name) { "Home" -> "Home"; "Messages" -> "Messages"; "Manual" -> "Recharge"; else -> "Settings" }
+                textSize = 10f
+                gravity = Gravity.CENTER
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(if (selected) accent else muted)
+            })
+            nav.addView(itemView, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
         }
         root.addView(nav)
         setContentView(root)
@@ -646,8 +659,8 @@ class MainActivity : AppCompatActivity() {
                 header.addView(label(message.sender, 13f, accent, true), LinearLayout.LayoutParams(0, -2, 1f))
                 button(header, "⋮  Action") { showIncomingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Server synced" else "Waiting for server sync", 10f, if (message.uploaded) green else muted))
+                listCard.addView(label(message.body, 14f, fg).apply { setPadding(0, dp(5), 0, dp(7)) })
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Synced" else "Waiting to sync", 10f, if (message.uploaded) green else muted))
             }
             pager(listCard, inPage, incomingTotal, PAGE_SIZE) {
                 inPage = it
@@ -671,8 +684,8 @@ class MainActivity : AppCompatActivity() {
                 ), LinearLayout.LayoutParams(0, -2, 1f))
                 button(header, "⋮  Action") { showOutgoingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  Attempts: ${message.sendAttempts}  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
+                listCard.addView(label(message.body, 14f, fg).apply { setPadding(0, dp(5), 0, dp(7)) })
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  ${message.sendAttempts} attempt(s)  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
                 if (message.status == "failed") {
                     val reasons = GatewayStore(applicationContext).use { it.partFailureReasons(message.id) }
                     listCard.addView(label("Failure: ${reasons.joinToString("; ").ifBlank { "No definitive modem reason recorded" }}. Check SIM balance, signal and SMS service.", 11f, red))
@@ -1105,6 +1118,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun permissionSetupCard(parent: LinearLayout) {
+        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) {
+            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        } else true
+        val missingRequired = requiredRuntimePermissions().any { !permissionGranted(it) }
+        val missingOptional = android.os.Build.VERSION.SDK_INT >= 33 && !permissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        if (!missingRequired && !missingOptional && batteryExempt) {
+            val ready = card(parent)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = "✓"
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(green)
+                gravity = Gravity.CENTER
+                background = shape(if (dark) Color.rgb(27, 55, 58) else Color.rgb(230, 246, 239), 12)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            })
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
+            details.addView(label("Device is ready", 14f, fg, true))
+            details.addView(label("Permissions granted  ·  Background unrestricted", 11f, green))
+            row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            ready.addView(row)
+            button(ready, "Manage Android permissions") {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+            }
+            return
+        }
         val setup = card(parent)
         title(setup, "Android permission setup")
         setup.addView(label(
@@ -1131,8 +1171,6 @@ class MainActivity : AppCompatActivity() {
             setup.addView(label("Notifications  •  Android 13+ permission not needed on this phone", 11f, muted))
         }
 
-        val missingRequired = requiredRuntimePermissions().any { !permissionGranted(it) }
-        val missingOptional = android.os.Build.VERSION.SDK_INT >= 33 && !permissionGranted(Manifest.permission.POST_NOTIFICATIONS)
         if (missingRequired || missingOptional) {
             button(setup, "Grant Android permissions", true) { requestMissingPermissions() }
         } else {
@@ -1141,9 +1179,6 @@ class MainActivity : AppCompatActivity() {
         button(setup, "Open Android app permission settings") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
         }
-        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) {
-            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        } else true
         setup.addView(label(
             "Background battery access  •  " + if (batteryExempt) "Unrestricted" else "Not exempt (recommended for reliable background sync)",
             12f, if (batteryExempt) green else muted
