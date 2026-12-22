@@ -294,7 +294,7 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
     @Synchronized
     fun manuallyRetryFailed(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val statement = writableDatabase.compileStatement("UPDATE outgoing SET status='queued',retryable=0,status_reported=1,status_updated_at=?,retry_after=0,send_attempts=0 WHERE id=? AND status='failed' AND retryable=1")
+        val statement = writableDatabase.compileStatement("UPDATE outgoing SET status='failed',retryable=1,status_reported=0,status_updated_at=?,retry_after=0,send_attempts=0 WHERE id=? AND status='failed' AND retryable=1")
         return try { statement.bindLong(1, now); statement.bindString(2, id); statement.executeUpdateDelete() == 1 } finally { statement.close() }
     }
 
