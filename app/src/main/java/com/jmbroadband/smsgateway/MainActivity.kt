@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private var page = "Home"
+    private var settingsCategory: String? = null
     private var messageTab = "Incoming"
     private var inPage = 1
     private var outPage = 1
@@ -116,20 +117,38 @@ class MainActivity : AppCompatActivity() {
     }
     private fun card(parent: LinearLayout) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = shape(surface)
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        setPadding(dp(17), dp(16), dp(17), dp(16))
+        background = shape(surface, 18)
+        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
     }
     private fun button(parent: LinearLayout, text: String, primary: Boolean = false, click: () -> Unit) {
         parent.addView(Button(this).apply {
             this.text = text
             isAllCaps = false
             textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(48)
             setTextColor(if (primary) Color.WHITE else fg)
-            background = shape(if (primary) accent else surface, 12)
+            background = shape(if (primary) accent else bg, 14)
             setOnClickListener { click() }
         }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(5) })
     }
+    private fun compactAction(parent: LinearLayout, text: String, click: () -> Unit) {
+        parent.addView(TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(fg)
+            setPadding(dp(11), 0, dp(11), 0)
+            minHeight = dp(40)
+            background = shape(bg, 12)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(8) })
+    }
+
     private fun field(parent: LinearLayout, hintText: String, value: String, secret: Boolean = false): EditText {
         val edit = EditText(this).apply {
             hint = hintText
@@ -149,6 +168,21 @@ class MainActivity : AppCompatActivity() {
     }
     private fun title(parent: LinearLayout, text: String) {
         parent.addView(label(text, 17f, fg, true))
+    }
+
+    private fun emptyState(parent: LinearLayout, heading: String, description: String) {
+        val state = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(24), dp(12), dp(24))
+        }
+        state.addView(label("○", 30f, muted, true).apply { gravity = Gravity.CENTER })
+        state.addView(label(heading, 14f, fg, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        state.addView(label(description, 11f, muted).apply { gravity = Gravity.CENTER })
+        parent.addView(state, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun loadData(renderAfter: Boolean = true) {
@@ -195,13 +229,18 @@ class MainActivity : AppCompatActivity() {
     )
 
     private fun render() {
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (dark) 0 else
+            (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(10))
+            setPadding(dp(20), dp(14), dp(20), dp(8))
         }
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -210,45 +249,51 @@ class MainActivity : AppCompatActivity() {
         brand.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_jm_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) })
-        brand.addView(label("JM SMS GATEWAY", 11f, accent, true))
+        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(9) })
+        val brandText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brandText.addView(label("JM SMS GATEWAY", 11f, fg, true))
+        brandText.addView(label("PHPNuxBill device", 10f, muted))
+        brand.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
+        val connected = cfg.baseUrl.isNotBlank() && cfg.token.isNotBlank() && cfg.deviceId.isNotBlank()
+        val connectionPill = TextView(this).apply {
+            text = if (connected) "●  READY" else "●  SETUP"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (connected) green else Color.rgb(235, 166, 62))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = shape(if (dark) Color.rgb(27, 55, 58) else Color.rgb(230, 246, 239), 20)
+        }
+        brand.addView(connectionPill)
         header.addView(brand)
-
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        if (page == "Settings" && settingsCategory != null) {
+            button(header, "←  All settings") {
+                settingsCategory = null
+                render()
+            }
         }
-        val heading = when (page) {
-            "Home" -> "⌂  Dashboard"
-            "Messages" -> "✉  Messages"
-            "Manual" -> "৳  Manual Recharge"
-            else -> "⚙  Settings"
+        val heading = when {
+            page == "Home" -> "Dashboard"
+            page == "Messages" -> "Messages"
+            page == "Manual" -> "Manual recharge"
+            settingsCategory != null -> settingsCategoryTitle(settingsCategory!!)
+            else -> "Settings"
         }
-        top.addView(label(heading, 24f, fg, true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (page == "Messages") {
-            top.addView(TextView(this).apply {
-                text = "☰  Menu"
-                textSize = 12f
-                setTextColor(accent)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                setOnClickListener {
-                    val popup = PopupMenu(this@MainActivity, this)
-                    popup.menu.add("✉  Incoming")
-                    popup.menu.add("➤  Outgoing")
-                    popup.setOnMenuItemClickListener { item ->
-                        messageTab = if (item.title.toString().contains("Incoming")) "Incoming" else "Outgoing"
-                        inPage = 1
-                        outPage = 1
-                        render()
-                        loadData()
-                        true
-                    }
-                    popup.show()
-                }
-            })
-        }
-        header.addView(top)
-        header.addView(label("Secure connection  •  PHPNuxBill", 11f, muted))
+        header.addView(label(heading, 27f, fg, true).apply { setPadding(0, dp(14), 0, dp(2)) })
+        header.addView(label(when {
+            page == "Home" -> "Your gateway at a glance"
+            page == "Messages" -> "Incoming and outgoing activity"
+            page == "Manual" -> "Verify a customer payment"
+            settingsCategory != null -> when (settingsCategory) {
+                "DEVICE" -> "Manage permissions, SIM selection and appearance"
+                "PRIVACY" -> "Control which incoming senders are accepted"
+                "CONNECTION" -> "Secure PHPNuxBill API credentials"
+                "DIAGNOSTICS" -> "Review device and SIM information"
+                "RELIABILITY" -> "Keep background sync reliable"
+                "MAINTENANCE" -> "Updates and app information"
+                else -> "Configure gateway settings"
+            }
+            else -> "Manage your gateway device"
+        }, 12f, muted))
         root.addView(header)
 
         val scroll = ScrollView(this)
@@ -270,22 +315,39 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             background = shape(surface, 0)
             setPadding(dp(8), dp(7), dp(8), dp(7))
+            elevation = dp(8).toFloat()
         }
-        listOf("Home" to "⌂", "Messages" to "✉", "Settings" to "⚙").forEach { item ->
+        listOf("Home" to "⌂", "Messages" to "▤", "Manual" to "৳", "Settings" to "⚙").forEach { item ->
             val name = item.first
-            val icon = item.second
-            nav.addView(TextView(this).apply {
-                text = icon + "  " + name
-                textSize = 12f
+            val selected = if (name == "Settings") page == "Settings" else page == name
+            val itemView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setTextColor(if (page == name) accent else muted)
-                setPadding(dp(5), dp(12), dp(5), dp(12))
+                setPadding(dp(3), dp(7), dp(3), dp(7))
+                background = if (selected) shape(if (dark) Color.rgb(31, 57, 91) else Color.rgb(231, 240, 255), 14) else null
                 setOnClickListener {
-                    page = name
-                    render()
-                    loadData()
+                    if (page != name) {
+                        page = name
+                        if (name != "Settings") settingsCategory = null
+                        render()
+                        loadData()
+                    }
                 }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            itemView.addView(TextView(this).apply {
+                text = item.second
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(if (selected) accent else muted)
+            })
+            itemView.addView(TextView(this).apply {
+                text = when (name) { "Home" -> "Home"; "Messages" -> "Messages"; "Manual" -> "Recharge"; else -> "Settings" }
+                textSize = 10f
+                gravity = Gravity.CENTER
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(if (selected) accent else muted)
+            })
+            nav.addView(itemView, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
         }
         root.addView(nav)
         setContentView(root)
@@ -402,7 +464,19 @@ class MainActivity : AppCompatActivity() {
     private fun manualPayment() {
         val paymentCard = card(content)
         title(paymentCard, "Manual SMS verification")
-        paymentCard.addView(label("Select the payment gateway, paste the complete SMS exactly as received, then submit. Customer Reference and TrxID must be visible.", 12f, muted))
+        paymentCard.addView(label("A guided, safe flow for verifying a customer payment.", 12f, muted))
+        gap(paymentCard, 10)
+        val steps = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            background = shape(bg, 12)
+        }
+        listOf("1  Gateway", "2  Paste SMS", "3  Verify").forEachIndexed { index, step ->
+            steps.addView(label(step, 10f, if (index == 0) accent else muted, index == 0),
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        paymentCard.addView(steps)
         gap(paymentCard, 8)
 
         val methods = listOf(
@@ -430,7 +504,20 @@ class MainActivity : AppCompatActivity() {
         paymentCard.addView(smsContent, LinearLayout.LayoutParams(-1, dp(150)).apply { topMargin = dp(5); bottomMargin = dp(8) })
         val detectedProvider = label("Provider detection: paste a complete SMS to get a suggestion; confirm the gateway before submitting.", 11f, muted)
         paymentCard.addView(detectedProvider)
+        val previewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = shape(bg, 12)
+        }
+        previewCard.addView(label("LIVE PAYMENT PREVIEW  ·  NOT VERIFIED", 10f, accent, true))
+        val previewText = label("Amount, customer reference and TrxID will appear here after pasting the SMS.", 11f, muted)
+        previewText.setPadding(0, dp(5), 0, 0)
+        previewCard.addView(previewText)
+        paymentCard.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
         smsContent.addTextChangedListener(simpleWatcher { text ->
+            previewText.text = if (text.isBlank()) {
+                "Amount, customer reference and TrxID will appear here after pasting the SMS."
+            } else paymentPreview(text)
             val lower = text.lowercase(Locale.ROOT)
             val suggestion = when {
                 lower.contains("nagad") -> 2
@@ -441,6 +528,7 @@ class MainActivity : AppCompatActivity() {
             if (suggestion >= 0) {
                 detectedProvider.text = "Suggested provider: ${methods[suggestion].first}  •  please confirm the selection"
                 detectedProvider.setTextColor(accent)
+                if (provider.selectedItemPosition != suggestion) provider.setSelection(suggestion)
             } else {
                 detectedProvider.text = "Provider detection: no confident match; choose the gateway manually."
                 detectedProvider.setTextColor(muted)
@@ -631,12 +719,29 @@ class MainActivity : AppCompatActivity() {
             outPage = 1
             loadData()
         }
+        if (appliedSearch.isNotBlank() || filterDateStart != null) button(filters, "Reset all filters") {
+            searchDraft = ""
+            appliedSearch = ""
+            filterDateStart = null
+            filterDateEnd = null
+            inPage = 1
+            outPage = 1
+            loadData()
+        }
 
         val listCard = card(content)
         if (messageTab == "Incoming") {
             title(listCard, "Incoming SMS")
             listCard.addView(label(incomingTotal.toString() + " messages match", 11f, muted))
-            if (incomingRows.isEmpty()) listCard.addView(label("No incoming messages match this filter.", 13f, muted))
+            if (incomingRows.isEmpty()) {
+                val fresh = incomingTotal == 0 && appliedSearch.isBlank() && filterDateStart == null
+                emptyState(
+                    listCard,
+                    if (fresh) "No incoming SMS yet" else "No matching messages",
+                    if (fresh) "Incoming messages received by this SIM will appear here."
+                    else "Try a different phone number, status or date range, or reset the filters."
+                )
+            }
             incomingRows.forEach { message ->
                 gap(listCard, 9)
                 val header = LinearLayout(this).apply {
@@ -644,10 +749,21 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 header.addView(label(message.sender, 13f, accent, true), LinearLayout.LayoutParams(0, -2, 1f))
-                button(header, "⋮  Action") { showIncomingActions(message) }
+                compactAction(header, "⋮  Action") { showIncomingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Server synced" else "Waiting for server sync", 10f, if (message.uploaded) green else muted))
+                listCard.addView(label(message.body, 14f, fg).apply {
+                    setPadding(0, dp(7), 0, dp(8))
+                    setOnClickListener {
+                        val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Incoming message")
+                            .setMessage("Sender: ${message.sender}\nReceived: $date\nServer sync: ${if (message.uploaded) "Accepted" else "Pending upload"}\n\n${message.body}")
+                            .setPositiveButton("Close", null)
+                            .setNeutralButton("Actions") { _, _ -> showIncomingActions(message) }
+                            .show()
+                    }
+                })
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.receivedAt)) + "  •  " + if (message.uploaded) "Synced" else "Waiting to sync", 10f, if (message.uploaded) green else muted))
             }
             pager(listCard, inPage, incomingTotal, PAGE_SIZE) {
                 inPage = it
@@ -656,7 +772,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             title(listCard, "Outgoing SMS")
             listCard.addView(label(outgoingTotal.toString() + " messages match", 11f, muted))
-            if (outgoingRows.isEmpty()) listCard.addView(label("No outgoing messages match this filter.", 13f, muted))
+            if (outgoingRows.isEmpty()) {
+                val fresh = outgoingTotal == 0 && appliedSearch.isBlank() && filterDateStart == null
+                emptyState(
+                    listCard,
+                    if (fresh) "No outgoing SMS yet" else "No matching messages",
+                    if (fresh) "Messages queued for sending will appear here with delivery status."
+                    else "Try a different phone number, status or date range, or reset the filters."
+                )
+            }
             outgoingRows.forEach { message ->
                 gap(listCard, 9)
                 val header = LinearLayout(this).apply {
@@ -669,10 +793,13 @@ class MainActivity : AppCompatActivity() {
                     statusColor(message.status),
                     true
                 ), LinearLayout.LayoutParams(0, -2, 1f))
-                button(header, "⋮  Action") { showOutgoingActions(message) }
+                compactAction(header, "⋮  Action") { showOutgoingActions(message) }
                 listCard.addView(header)
-                listCard.addView(label(message.body, 14f, fg))
-                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  Attempts: ${message.sendAttempts}  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
+                listCard.addView(label(message.body, 14f, fg).apply {
+                    setPadding(0, dp(7), 0, dp(8))
+                    setOnClickListener { showOutgoingActions(message) }
+                })
+                listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)) + "  •  ${message.sendAttempts} attempt(s)  •  Updated: ${if (message.updatedAt > 0) formatTime(message.updatedAt) else "Not recorded"}", 10f, muted))
                 if (message.status == "failed") {
                     val reasons = GatewayStore(applicationContext).use { it.partFailureReasons(message.id) }
                     listCard.addView(label("Failure: ${reasons.joinToString("; ").ifBlank { "No definitive modem reason recorded" }}. Check SIM balance, signal and SMS service.", 11f, red))
@@ -841,8 +968,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun settings() {
-        permissionSetupCard(content)
-
+        if (settingsCategory == null) {
+            settingsCategoryCard("Device & SIM", "Permissions, SIM selection and appearance", "DEVICE")
+            settingsCategoryCard("Privacy", "Choose which incoming SMS senders are accepted", "PRIVACY")
+            settingsCategoryCard("Server connection", "HTTPS API URL, device token and device ID", "CONNECTION")
+            settingsCategoryCard("Diagnostics", "Device ownership, SIM information and safe diagnostics", "DIAGNOSTICS")
+            settingsCategoryCard("Reliability", "Background operation, heartbeat and sync", "RELIABILITY")
+            settingsCategoryCard("Maintenance", "Automatic updates and installed app version", "MAINTENANCE")
+            return
+        }
+        if (settingsCategory == "DEVICE") {
+            permissionSetupCard(content)
+            settingsSection("DEVICE")
         val sim = card(content)
         title(sim, "▣  SIM Management")
         if (carriers.isEmpty()) sim.addView(label("No active SIM detected. Grant Phone permission and check SIM cards.", 12f, muted))
@@ -865,6 +1002,8 @@ class MainActivity : AppCompatActivity() {
         }
         sim.addView(label("No automatic SIM fallback. The selected subscription is used for queued outgoing SMS.", 11f, muted))
 
+        }
+        if (settingsCategory == "DEVICE") {
         val appearance = card(content)
         title(appearance, "Appearance")
         appearance.addView(Switch(this).apply {
@@ -879,6 +1018,9 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        }
+        if (settingsCategory == "PRIVACY") {
+        settingsSection("PRIVACY")
         val privacy = card(content)
         title(privacy, "Incoming SMS sender allowlist")
         privacy.addView(label("Only messages from these senders are saved locally and uploaded. PHPNuxBill may add configured senders during handshake.", 11f, muted))
@@ -890,6 +1032,9 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Sender allowlist saved", Toast.LENGTH_SHORT).show()
         }
 
+        }
+        if (settingsCategory == "CONNECTION") {
+        settingsSection("CONNECTION")
         val api = card(content)
         title(api, "PHPNuxBill API connection")
         api.addView(label("API URL (HTTPS)", 11f, muted))
@@ -926,6 +1071,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        }
+        if (settingsCategory == "DIAGNOSTICS") {
+        settingsSection("DEVICE INFORMATION")
         val diagnostics = card(content)
         title(diagnostics, "Diagnostics")
         diagnostics.addView(label("Installation ID: " + cfg.installationId, 11f, muted))
@@ -935,6 +1083,9 @@ class MainActivity : AppCompatActivity() {
             diagnostics.addView(label("SIM " + (index + 1) + " subscription ID: " + id, 11f, muted))
         }
 
+        }
+        if (settingsCategory == "RELIABILITY") {
+        settingsSection("RELIABILITY")
         val system = card(content)
         title(system, "Background & sync")
         system.addView(label("Heartbeat interval is controlled by PHPNuxBill Admin → Settings → App. Current server interval: " + cfg.heartbeatMinutes + " minute(s).", 12f, muted))
@@ -949,6 +1100,9 @@ class MainActivity : AppCompatActivity() {
         }
         system.addView(label("Xiaomi/MIUI: enable Autostart and set Battery saver to No restrictions. Android may defer background work under power-saving policies.", 11f, muted))
 
+        }
+        if (settingsCategory == "MAINTENANCE") {
+        settingsSection("MAINTENANCE")
         val updates = card(content)
         title(updates, "App updates")
         updates.addView(Switch(this).apply {
@@ -985,6 +1139,43 @@ class MainActivity : AppCompatActivity() {
         val about = card(content)
         about.addView(label("JM SMS Gateway  •  v" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"), 13f, fg, true))
         about.addView(label("Independent PHPNuxBill SIM gateway.", 11f, muted))
+        }
+    }
+
+    private fun settingsCategoryTitle(key: String): String = when (key) {
+        "DEVICE" -> "Device & SIM"
+        "PRIVACY" -> "Privacy"
+        "CONNECTION" -> "Server connection"
+        "DIAGNOSTICS" -> "Diagnostics"
+        "RELIABILITY" -> "Reliability"
+        "MAINTENANCE" -> "Maintenance"
+        else -> "Settings"
+    }
+
+    private fun settingsCategoryCard(titleText: String, description: String, key: String) {
+        val item = card(content)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textColumn.addView(label(titleText, 15f, fg, true))
+        textColumn.addView(label(description, 11f, muted))
+        row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(label("›", 25f, accent, true))
+        item.addView(row)
+        item.setOnClickListener {
+            settingsCategory = key
+            render()
+        }
+    }
+
+    private fun settingsSection(name: String) {
+        val heading = label(name, 10f, accent, true).apply {
+            letterSpacing = 1.25f
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+        }
+        content.addView(heading)
     }
 
     private fun simpleWatcher(onChanged: (String) -> Unit) = object : android.text.TextWatcher {
@@ -1105,6 +1296,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun permissionSetupCard(parent: LinearLayout) {
+        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) {
+            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        } else true
+        val missingRequired = requiredRuntimePermissions().any { !permissionGranted(it) }
+        val missingOptional = android.os.Build.VERSION.SDK_INT >= 33 && !permissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        if (!missingRequired && !missingOptional && batteryExempt) {
+            val ready = card(parent)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = "✓"
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(green)
+                gravity = Gravity.CENTER
+                background = shape(if (dark) Color.rgb(27, 55, 58) else Color.rgb(230, 246, 239), 12)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            })
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, 0, 0) }
+            details.addView(label("Device is ready", 14f, fg, true))
+            details.addView(label("Permissions granted  ·  Background unrestricted", 11f, green))
+            row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            ready.addView(row)
+            button(ready, "Manage Android permissions") {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+            }
+            return
+        }
         val setup = card(parent)
         title(setup, "Android permission setup")
         setup.addView(label(
@@ -1131,8 +1349,6 @@ class MainActivity : AppCompatActivity() {
             setup.addView(label("Notifications  •  Android 13+ permission not needed on this phone", 11f, muted))
         }
 
-        val missingRequired = requiredRuntimePermissions().any { !permissionGranted(it) }
-        val missingOptional = android.os.Build.VERSION.SDK_INT >= 33 && !permissionGranted(Manifest.permission.POST_NOTIFICATIONS)
         if (missingRequired || missingOptional) {
             button(setup, "Grant Android permissions", true) { requestMissingPermissions() }
         } else {
@@ -1141,9 +1357,6 @@ class MainActivity : AppCompatActivity() {
         button(setup, "Open Android app permission settings") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
         }
-        val batteryExempt = if (android.os.Build.VERSION.SDK_INT >= 23) {
-            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        } else true
         setup.addView(label(
             "Background battery access  •  " + if (batteryExempt) "Unrestricted" else "Not exempt (recommended for reliable background sync)",
             12f, if (batteryExempt) green else muted
@@ -1203,6 +1416,16 @@ class MainActivity : AppCompatActivity() {
         }
         subIds = info.map { it.subscriptionId }
         carriers = info.map { it.carrierName?.toString()?.takeIf(String::isNotBlank) ?: "Mobile network" }
+    }
+
+    @Deprecated("Use system back navigation")
+    override fun onBackPressed() {
+        if (page == "Settings" && settingsCategory != null) {
+            settingsCategory = null
+            render()
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun onResume() {
