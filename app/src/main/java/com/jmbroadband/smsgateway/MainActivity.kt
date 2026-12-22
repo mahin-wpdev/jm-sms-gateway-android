@@ -133,6 +133,22 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { click() }
         }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(5) })
     }
+    private fun compactAction(parent: LinearLayout, text: String, click: () -> Unit) {
+        parent.addView(TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(fg)
+            setPadding(dp(11), 0, dp(11), 0)
+            minHeight = dp(40)
+            background = shape(bg, 12)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(8) })
+    }
+
     private fun field(parent: LinearLayout, hintText: String, value: String, secret: Boolean = false): EditText {
         val edit = EditText(this).apply {
             hint = hintText
@@ -733,7 +749,7 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 header.addView(label(message.sender, 13f, accent, true), LinearLayout.LayoutParams(0, -2, 1f))
-                button(header, "⋮  Action") { showIncomingActions(message) }
+                compactAction(header, "⋮  Action") { showIncomingActions(message) }
                 listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg).apply {
                     setPadding(0, dp(7), 0, dp(8))
@@ -777,7 +793,7 @@ class MainActivity : AppCompatActivity() {
                     statusColor(message.status),
                     true
                 ), LinearLayout.LayoutParams(0, -2, 1f))
-                button(header, "⋮  Action") { showOutgoingActions(message) }
+                compactAction(header, "⋮  Action") { showOutgoingActions(message) }
                 listCard.addView(header)
                 listCard.addView(label(message.body, 14f, fg).apply {
                     setPadding(0, dp(7), 0, dp(8))
