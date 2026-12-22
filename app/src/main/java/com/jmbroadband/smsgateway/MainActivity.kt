@@ -440,12 +440,15 @@ class MainActivity : AppCompatActivity() {
         val date = DateFormat.getDateTimeInstance().format(Date(message.receivedAt))
         AlertDialog.Builder(this)
             .setTitle("Incoming SMS actions")
-            .setItems(arrayOf("Copy message", "View details")) { _, which ->
+            .setItems(arrayOf("Sync gateway now", "Copy message", "Copy sender", "Share message", "View details")) { _, which ->
                 when (which) {
-                    0 -> copyMessageText(message.body)
-                    1 -> AlertDialog.Builder(this)
+                    0 -> syncMessageAction("Incoming", message.id.toString())
+                    1 -> copyMessageText(message.body)
+                    2 -> copyMessageText(message.sender)
+                    3 -> shareMessage(message.body)
+                    4 -> AlertDialog.Builder(this)
                         .setTitle("Incoming SMS details")
-                        .setMessage("Sender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
+                        .setMessage("Local ID: ${message.id}\nSender: ${message.sender}\nReceived: $date\n\nMessage:\n${message.body}")
                         .setPositiveButton("Close", null)
                         .show()
                 }
@@ -456,24 +459,43 @@ class MainActivity : AppCompatActivity() {
     private fun showOutgoingActions(message: OutgoingSummary) {
         val canRetry = message.status == "failed" &&
             GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
-        val actions = mutableListOf("Copy message", "Copy phone number", "View details")
+        val actions = mutableListOf("Sync gateway now", "Copy message", "Copy phone number", "Share message", "View details")
         if (canRetry) actions += "Retry after checking SIM balance"
         val date = DateFormat.getDateTimeInstance().format(Date(message.createdAt))
         AlertDialog.Builder(this)
             .setTitle("Outgoing SMS actions")
             .setItems(actions.toTypedArray()) { _, which ->
                 when (actions[which]) {
+                    "Sync gateway now" -> syncMessageAction("Outgoing", message.id)
                     "Copy message" -> copyMessageText(message.body)
                     "Copy phone number" -> copyMessageText(message.phone)
+                    "Share message" -> shareMessage("To: ${message.phone}\n${message.body}")
                     "View details" -> AlertDialog.Builder(this)
                         .setTitle("Outgoing SMS details")
-                        .setMessage("Phone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
+                        .setMessage("Message ID: ${message.id}\nPhone: ${message.phone}\nStatus: ${statusLabel(message.status)}\nCreated: $date\n\nMessage:\n${message.body}")
                         .setPositiveButton("Close", null)
                         .show()
                     "Retry after checking SIM balance" -> confirmManualRetry(message)
                 }
             }
             .show()
+    }
+
+    private fun syncMessageAction(direction: String, messageId: String) {
+        requestSync()
+        Toast.makeText(
+            this,
+            "$direction message $messageId: gateway sync queued (pending messages and statuses will sync)",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun shareMessage(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Share SMS message"))
     }
 
     private fun confirmManualRetry(message: OutgoingSummary) {
