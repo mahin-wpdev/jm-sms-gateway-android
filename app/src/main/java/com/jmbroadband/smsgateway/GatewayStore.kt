@@ -285,8 +285,7 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
     }
 
     @Synchronized
-    fun requeueConfirmedFailures(): Int {
-        val now = System.currentTimeMillis()
+    fun requeueConfirmedFailures(now: Long = System.currentTimeMillis()): Int {
         val statement = writableDatabase.compileStatement("UPDATE outgoing SET status='queued',retryable=0,status_reported=0,status_updated_at=?,retry_after=0 WHERE status='failed' AND retryable=1 AND status_reported=1 AND send_attempts<3 AND retry_after<=?")
         return try { statement.bindLong(1, now); statement.bindLong(2, now); statement.executeUpdateDelete() } finally { statement.close() }
     }
