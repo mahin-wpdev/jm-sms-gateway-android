@@ -403,6 +403,25 @@ class MainActivity : AppCompatActivity() {
                 ))
                 listCard.addView(label(message.body, 14f, fg))
                 listCard.addView(label(DateFormat.getDateTimeInstance().format(Date(message.createdAt)), 10f, muted))
+                if (message.status == "failed") {
+                    listCard.addView(label("SIM/operator rejected this SMS. Check SIM balance, signal and SMS service.", 11f, red))
+                    val canRetry = GatewayStore(applicationContext).use { it.isManuallyRetryable(message.id) }
+                    if (canRetry) button(listCard, "↻  Retry after checking SIM balance", true) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Retry this SMS?")
+                            .setMessage("Check that the SIM has sufficient balance and service. The message will be queued again. Do not retry if you are unsure whether it was already delivered.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Retry") { _, _ ->
+                                val queued = GatewayStore(applicationContext).use { it.manuallyRetryFailed(message.id) }
+                                if (queued) {
+                                    Toast.makeText(this, "SMS queued for retry", Toast.LENGTH_SHORT).show()
+                                    requestSync()
+                                    loadData()
+                                } else Toast.makeText(this, "This SMS is not safe to retry", Toast.LENGTH_LONG).show()
+                            }
+                            .show()
+                    }
+                }
             }
             pager(listCard, outPage, outgoingTotal, PAGE_SIZE) {
                 outPage = it
@@ -611,7 +630,7 @@ class MainActivity : AppCompatActivity() {
     private fun statusLabel(status: String) = when (status) {
         "submitted_to_sim" -> "SIM-এ জমা হয়েছে"
         "sent" -> "পাঠানো হয়েছে"
-        "failed" -> "ব্যর্থ"
+        "failed" -> "ব্যর্থ — Retry প্রয়োজন"
         "queued" -> "অপেক্ষায়"
         else -> status
     }
