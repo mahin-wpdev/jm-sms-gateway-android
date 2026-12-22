@@ -104,8 +104,12 @@ class GatewayStoreReliabilityTest {
         }
         assertTrue(store.isManuallyRetryable("sms-1"))
         assertTrue(store.manuallyRetryFailed("sms-1"))
+        assertEquals("failed", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.isManuallyRetryable("sms-1"))
+        assertEquals(listOf("sms-1" to "failed"), store.pendingStatuses())
+        store.markStatusReported("sms-1")
+        assertEquals(1, store.requeueConfirmedFailures())
         assertEquals("queued", store.getOutgoingStatus("sms-1"))
-        assertFalse(store.isManuallyRetryable("sms-1"))
     }
 
     @Test fun pendingIntentRequestCodesAreStableAndStored() {
