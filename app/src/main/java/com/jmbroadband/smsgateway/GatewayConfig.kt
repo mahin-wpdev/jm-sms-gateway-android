@@ -112,6 +112,10 @@ class GatewayConfig private constructor(context: Context) {
         get() = p.getLong("last_sync_attempt", 0L)
         set(value) { p.edit().putLong("last_sync_attempt", value).apply() }
 
+    var lastSyncSuccessAt: Long
+        get() = p.getLong("last_sync_success_at", 0L)
+        set(value) { p.edit().putLong("last_sync_success_at", value).apply() }
+
     var lastError: String
         get() = p.getString("last_error", "") ?: ""
         set(value) { p.edit().putString("last_error", value.take(240)).apply() }

@@ -249,12 +249,22 @@ class GatewayStore(context: Context) : SQLiteOpenHelper(context.applicationConte
             val counts = db.rawQuery("SELECT part_count,(SELECT COUNT(*) FROM outgoing_parts WHERE message_id=? AND success IN (0,1)) FROM outgoing WHERE id=?", arrayOf(id, id))
                 .use { if (it.moveToFirst()) it.getInt(0) to it.getInt(1) else 0 to 0 }
             if (counts.first > 0 && counts.second >= counts.first) {
-                val hasFailure = db.rawQuery("SELECT COUNT(*) FROM outgoing_parts WHERE message_id=? AND success=0", arrayOf(id))
-                    .use { it.moveToFirst() && it.getInt(0) > 0 }
+                val partResults = db.rawQuery(
+                    "SELECT SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) FROM outgoing_parts WHERE message_id=?",
+                    arrayOf(id)
+                ).use { if (it.moveToFirst()) it.getInt(0) to it.getInt(1) else 0 to 0 }
+                val hasFailure = partResults.first > 0
+                val hasSuccessfulPart = partResults.second > 0
+                // Retrying the whole body after any part succeeded can duplicate those
+                // segments. Automatic/manual retry is safe only when every part failed.
+                val safelyRetryable = hasFailure && !hasSuccessfulPart
                 val now = System.currentTimeMillis()
                 val attempts = db.rawQuery("SELECT send_attempts FROM outgoing WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getInt(0) else 1 }
                 val retryDelay = when (attempts) { 1 -> 60_000L; 2 -> 300_000L; else -> 900_000L }
-                db.execSQL("UPDATE outgoing SET status=?,retryable=?,retry_after=?,status_reported=0,status_updated_at=? WHERE id=? AND status IN ('sending','submitted_to_sim')", arrayOf<Any>(if (hasFailure) "failed" else "sent", if (hasFailure) 1 else 0, if (hasFailure) now + retryDelay else 0L, now, id))
+                db.execSQL(
+                    "UPDATE outgoing SET status=?,retryable=?,retry_after=?,status_reported=0,status_updated_at=? WHERE id=? AND status IN ('sending','submitted_to_sim')",
+                    arrayOf<Any>(if (hasFailure) "failed" else "sent", if (safelyRetryable) 1 else 0, if (safelyRetryable) now + retryDelay else 0L, now, id)
+                )
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

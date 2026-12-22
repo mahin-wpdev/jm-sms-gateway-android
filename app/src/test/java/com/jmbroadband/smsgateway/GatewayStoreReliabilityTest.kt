@@ -57,8 +57,25 @@ class GatewayStoreReliabilityTest {
         assertFalse(store.beginSending("sms-1"))
         store.recordPart("sms-1", 1, true)
         assertEquals("failed", store.getOutgoingStatus("sms-1"))
-        assertEquals(listOf("sms-1" to "failed"), store.pendingStatuses())
+        assertEquals(listOf("sms-1" to "manual_review"), store.pendingStatuses())
+        assertFalse(store.isManuallyRetryable("sms-1"))
+        assertFalse(store.manuallyRetryFailed("sms-1"))
+        assertEquals(0, store.requeueConfirmedFailures(Long.MAX_VALUE))
         assertFalse(store.beginSending("sms-1"))
+    }
+
+
+    @Test fun multipartMessageCanRetryOnlyWhenEveryPartFailed() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 2)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.recordPart("sms-1", 0, false)
+        store.recordPart("sms-1", 1, false)
+        assertEquals("failed", store.getOutgoingStatus("sms-1"))
+        assertTrue(store.isManuallyRetryable("sms-1"))
+        assertEquals(listOf("sms-1" to "failed"), store.pendingStatuses())
     }
 
     @Test fun adminServerRequeueCanRetryManualReviewOnlyAfterServerApproval() {
