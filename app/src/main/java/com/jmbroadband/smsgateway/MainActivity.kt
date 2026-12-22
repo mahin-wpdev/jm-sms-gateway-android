@@ -823,6 +823,7 @@ class MainActivity : AppCompatActivity() {
                     tokenDraft = cfg.token
                     deviceIdDraft = cfg.deviceId
                     GatewaySyncScheduler.start(this)
+                    GatewaySyncScheduler.enqueueNow(this)
                     Toast.makeText(this, "API settings saved", Toast.LENGTH_SHORT).show()
                 }
             }
