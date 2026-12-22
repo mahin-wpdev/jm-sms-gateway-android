@@ -32,11 +32,14 @@ object GatewaySyncScheduler {
         workManager.cancelUniqueWork(LEGACY_UNIQUE_SYNC_WORK)
 
         val request = heartbeatRequest(delayMinutes = 0)
+        // BootReceiver and MainActivity can both call start(). KEEP prevents the
+        // second caller from cancelling an in-flight heartbeat and repeating handshake.
         workManager.enqueueUniqueWork(
             UNIQUE_HEARTBEAT_WORK,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             request
         )
+        enqueueNow(context)
     }
 
     fun enqueue(context: Context, minutes: Int = GatewayConfig.get(context).heartbeatMinutes) {
