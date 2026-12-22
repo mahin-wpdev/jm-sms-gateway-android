@@ -3,16 +3,16 @@
 Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Bridge / Softmax project.
 
 ## Android app
-- Dashboard, Messages and Settings bottom navigation with icons. Dashboard shows the last sync attempt, last safe error summary and current offline/online state.
+- Dashboard, Messages and Settings bottom navigation with icons. Dashboard shows incoming/outgoing totals for today, pending uploads, failed messages, active SIM service state, last sync attempt/success, approximate next heartbeat and last safe error summary.
 - Messages menu separates Incoming and Outgoing SMS.
-- Both message sections use 10-record pages with Previous / Next controls, phone/status search and a selected-day filter.
+- Both message sections use 10-record pages with Previous / Next controls, phone/status search and a selected-day filter. Incoming rows show whether the server accepted the upload; users can remove only a local inbox copy. Outgoing details show attempt count, multipart result counts, server-status reporting state, safe retry eligibility, retry time and callback/retry history.
 - SIM management is inside Settings; select the active subscription used for outgoing SMS. Subscription IDs are shown only in Diagnostics.
 - Dark and Light themes; saved preference, DayNight-compatible base theme, Dark default. Settings drafts survive tab switches and activity resume.
-- PHPNuxBill API URL, device token and device ID configured in Settings with HTTPS/token/device-ID validation; no server IP is prefilled.
+- PHPNuxBill API URL, device token and device ID configured in Settings with HTTPS/token/device-ID validation; no server IP is prefilled. Authenticated API requests report the app version and version code so Admin → Settings → SMS Gateway can display the installed client version.
 - Only incoming SMS from the configurable sender allowlist are saved locally and uploaded. Defaults: bKash, NAGAD and ROCKET; PHPNuxBill may add server-configured senders through the optional allowed_senders handshake field; server-provided senders are stored separately from the editable local list. Other senders are discarded before local persistence.
 - The confirmed bKash Personal originating sender is `bKash`. Its documented Send Money SMS is parsed by PHPNuxBill; when `Ref` exactly matches an approved customer assigned to an active reseller, the amount is atomically debited from the reseller's available wallet and credited to that customer's wallet only. This wallet-only operation never activates or renews a package. Other provider processing (bKash Merchant, Nagad and Rocket) is unchanged by this feature. Unknown/unsupported messages remain in history or unverified status as applicable; no HTTP webhook is called.
 - Outgoing PHPNuxBill queue fetched and sent through the selected SIM.
-- Dashboard → Manual Recharge accepts a pasted complete bKash Personal, bKash Merchant or Nagad payment SMS. The app submits it over the same pinned HTTPS/device-authenticated API; PHPNuxBill validates the provider format, customer reference and TrxID, prevents duplicate credits, and immediately runs active-package auto renewal after a successful customer wallet credit.
+- Dashboard → Manual Recharge accepts a pasted complete bKash Personal, bKash Merchant or Nagad payment SMS, suggests a provider when the pasted text has a recognizable sender/provider marker, and leaves the final provider selection under user confirmation. The app submits it over the same pinned HTTPS/device-authenticated API; PHPNuxBill validates the provider format, customer reference and TrxID, prevents duplicate credits, and immediately runs active-package auto renewal after a successful customer wallet credit.
 - SMS multipart send callbacks are handed to WorkManager for background DB updates and server sync. Stable per-part PendingIntent request codes are persisted in the local DB schema v6.
 - Duplicate-safe local message storage.
 
@@ -27,17 +27,19 @@ Independent Android SIM gateway for PHPNuxBill. It is separate from the SIM-Brid
 
 ## Heartbeat and retry
 - The app performs an initial handshake and schedules the next heartbeat using the interval selected in PHPNuxBill Admin → Settings → App. The server returns the interval at every handshake and the app reschedules accordingly.
-- Every heartbeat, manual sync and SMS-received trigger is appended to one unique WorkManager chain. A process-wide lock also serialises worker execution.
+- Heartbeat work is kept in its own unique chain; event-triggered syncs use a separate unique queue. BootReceiver and MainActivity can both initialize scheduling without adding duplicate immediate handshakes. A process-wide lock also serialises worker execution.
 - Only queued messages that have never been handed to SmsManager may be retried. A stale sending row is reset to queued only when no callback PendingIntent was registered for it.
 - submitted_to_sim and sent messages are never automatically expired or resent. submitted_to_sim means Android accepted the send request; it is not a delivery receipt.
 - Multipart callbacks are recorded per part. The message is reported as sent or failed only after every part callback arrives. A partially submitted multipart message is never automatically resent, even if one part reports failure.
-- Android SMS send callbacks are not handset delivery receipts. A missing callback is treated conservatively to avoid duplicate messages.
+- Android SMS send callbacks are not handset delivery receipts. A missing callback is treated conservatively to avoid duplicate messages. Per-part Android result codes are retained for diagnostics; generic operator failures are not treated as proof that SIM balance is insufficient. Confirmed full-message failures receive bounded automatic retries (up to three attempts) with backoff; partial multipart success is held for manual review.
 
 ## Incoming SMS privacy and retention
 - Settings → Incoming SMS sender allowlist controls which originating sender IDs are accepted. The default list is bKash, NAGAD and ROCKET; PHPNuxBill-configured senders can be supplied through the optional allowed_senders handshake field and are stored separately from the editable local list.
 - Non-allowlisted messages are discarded before they are persisted or uploaded.
-- A daily WorkManager job deletes only uploaded incoming rows older than 30 days. Unuploaded rows are retained until the server accepts them.
+- A daily WorkManager job deletes only uploaded incoming rows older than 30 days. Unuploaded rows are retained until the server accepts them. Manual “Delete local copy” removes only the selected phone-side inbox row and never requests deletion from PHPNuxBill.
 - Log messages must never include SMS bodies, phone numbers, bearer tokens or raw server response bodies.
+
+- Settings → App updates lets the user pause/resume automatic unmetered-network update checks; manual update checks remain available. Settings → Diagnostics can export a sanitized report with app/OS version, permission and battery state, sync timestamps and counts. It deliberately excludes SMS content, phone numbers, tokens, device IDs and raw server errors.
 
 ## Security
 - HTTPS with system certificate-chain validation plus SHA-256 SPKI public-key pins. The previous leaf-certificate fingerprint remains as a temporary compatibility pin in the new client.

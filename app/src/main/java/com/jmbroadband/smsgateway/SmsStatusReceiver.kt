@@ -18,6 +18,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
             .putString(SmsStatusWorker.KEY_MESSAGE_ID, id)
             .putInt(SmsStatusWorker.KEY_PART_INDEX, index)
             .putBoolean(SmsStatusWorker.KEY_SUCCESS, resultCode == Activity.RESULT_OK)
+            .putInt(SmsStatusWorker.KEY_RESULT_CODE, resultCode)
             .build()
         val request = OneTimeWorkRequestBuilder<SmsStatusWorker>().setInputData(data).build()
         WorkManager.getInstance(context).enqueueUniqueWork(

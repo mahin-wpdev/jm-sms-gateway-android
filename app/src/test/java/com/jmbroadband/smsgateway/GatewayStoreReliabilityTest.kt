@@ -189,6 +189,62 @@ class GatewayStoreReliabilityTest {
         upgraded.rawQuery("SELECT request_code FROM outgoing_parts LIMIT 0", null).use { cursor ->
             assertEquals(1, cursor.columnCount)
         }
-        assertEquals(8, upgraded.version)
+        assertEquals(10, upgraded.version)
+        upgraded.rawQuery("SELECT result_code FROM outgoing_parts LIMIT 0", null).use { assertEquals(1, it.columnCount) }
     }
+    @Test fun incomingSyncStateIsVisibleAndLocalDeleteIsScopedToOneRow() {
+        store.saveIncoming("bKash", "payment message", 1000L)
+        val before = store.incomingFilteredPage(1, 10, "", null, null).single()
+        assertFalse(before.uploaded)
+        store.markUploaded(listOf(before.id))
+        val after = store.incomingFilteredPage(1, 10, "", null, null).single()
+        assertTrue(after.uploaded)
+        assertTrue(store.deleteIncomingLocalCopy(after.id))
+        assertEquals(0, store.incomingCount())
+    }
+
+    @Test fun retryHistoryRecordsSubmissionAndMultipartOutcomeWithoutSmsBody() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 2)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.recordPart("sms-1", 0, false, 1)
+        store.recordPart("sms-1", 1, true, -1)
+        assertTrue(store.partFailureReasons("sms-1").single().contains("insufficient balance is possible but not confirmed"))
+        val history = store.attemptHistory("sms-1")
+        assertTrue(history.any { it.event == "send_started" })
+        assertTrue(history.any { it.event == "submitted_to_sim" })
+        assertTrue(history.any { it.event == "part_callback" })
+        assertTrue(history.any { it.event == "partial_delivery_review" })
+        assertTrue(history.all { !it.detail.contains("test body") })
+        assertFalse(store.isManuallyRetryable("sms-1"))
+    }
+
+    @Test fun duplicatePartCallbackDoesNotDuplicateFinalDeliveryEvent() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 1)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.recordPart("sms-1", 0, true)
+        store.recordPart("sms-1", 0, true)
+        val history = store.attemptHistory("sms-1", 100)
+        assertEquals(1, history.count { it.event == "delivery_success" })
+        assertEquals(1, history.count { it.event == "part_callback" })
+    }
+
+    @Test fun modemFailureCodesAreReportedWithoutGuessingBalance() {
+        queued()
+        assertTrue(store.beginSending("sms-1"))
+        store.prepareParts("sms-1", 2)
+        store.markPendingIntentRegistered("sms-1")
+        store.markSubmitted("sms-1")
+        store.recordPart("sms-1", 0, false, 4)
+        store.recordPart("sms-1", 1, false, 5)
+        val reasons = store.partFailureReasons("sms-1")
+        assertTrue(reasons.contains("No mobile service"))
+        assertTrue(reasons.contains("SMS sending limit exceeded"))
+    }
+
 }

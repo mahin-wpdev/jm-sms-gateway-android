@@ -87,7 +87,7 @@ class GatewaySyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
  private fun call(path:String,method:String="GET",body:JSONObject?=null):String{
   val c=URL(cfg.baseUrl.trimEnd('/')+path.let{if(it.startsWith("/"))it else "/$it"}).openConnection() as HttpURLConnection
   if(c is HttpsURLConnection){c.sslSocketFactory=pinnedFactory();val platformVerifier=HttpsURLConnection.getDefaultHostnameVerifier();c.hostnameVerifier=HostnameVerifier{host,session->platformVerifier.verify(host,session)}}
-  try{c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+cfg.token);c.setRequestProperty("X-Installation-ID",cfg.installationId);c.setRequestProperty("Accept","application/json")
+  try{c.requestMethod=method;c.connectTimeout=15000;c.readTimeout=20000;c.setRequestProperty("Authorization","Bearer "+cfg.token);c.setRequestProperty("X-Installation-ID",cfg.installationId);c.setRequestProperty("X-App-Version",BuildConfig.VERSION_NAME);c.setRequestProperty("X-App-Version-Code",BuildConfig.VERSION_CODE.toString());c.setRequestProperty("Accept","application/json")
    if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray())}}
    val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream;val text=stream?.bufferedReader()?.use{it.readText()}?:"";if(code !in 200..299)error("HTTP "+code+" "+text);return text
   }finally{c.disconnect()}
